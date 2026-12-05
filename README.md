@@ -8,7 +8,6 @@
   <img alt="HACS" src="https://img.shields.io/badge/HACS-custom-orange?style=flat-square">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white">
   <img alt="Язык" src="https://img.shields.io/badge/lang-RU%20%7C%20EN-lightgrey?style=flat-square">
-  <img alt="Приватный" src="https://img.shields.io/badge/repo-private-critical?style=flat-square">
 </p>
 
 <p align="center">
@@ -152,11 +151,13 @@ flowchart LR
 
 ## Быстрый старт
 
-1. **Установите** папку `custom_components/kommunalka` в конфигурацию Home Assistant и перезапустите HA — [docs/УСТАНОВКА.md](docs/УСТАНОВКА.md).
+1. **Установите** через HACS (кнопка ниже) или скопируйте папку `custom_components/kommunalka` в конфигурацию Home Assistant и перезапустите HA — [docs/УСТАНОВКА.md](docs/УСТАНОВКА.md).
 2. **Добавьте кабинеты:** Настройки → Устройства и службы → Добавить интеграцию → **«Коммуналка»** → «Газ», «Свет» или «Вода». Откуда взять логины и пароли — [docs/ИНСТРУКЦИЯ.md](docs/ИНСТРУКЦИЯ.md).
 3. **Дождитесь истории:** первая загрузка с 2021 года идёт в фоне несколько минут.
 4. **Соберите панель** «Коммуналка» — [docs/УСТАНОВКА.md#панель-коммуналка](docs/УСТАНОВКА.md#панель-коммуналка).
 5. **Настройте оповещения:** «Настроить» на любой записи — телефоны, колонки, пороги.
+
+[![Открыть в HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Batko91&repository=kommunalka&category=integration)
 
 ## Документация
 
@@ -177,7 +178,7 @@ flowchart LR
 
 | Агент | Читает | Как открыть репозиторий |
 |---|---|---|
-| **OpenAI Codex** | [`AGENTS.md`](AGENTS.md) | Codex CLI — `codex` в папке репозитория; Codex в облаке — подключить GitHub и выбрать `Batko91/kommunalka` (у аккаунта должен быть доступ к приватному репозиторию) |
+| **OpenAI Codex** | [`AGENTS.md`](AGENTS.md) | Codex CLI — `codex` в папке репозитория; Codex в облаке — подключить GitHub и выбрать `Batko91/kommunalka` |
 | **Claude Code** | [`CLAUDE.md`](CLAUDE.md) → подключает `AGENTS.md` | `claude` в папке репозитория или Claude Code в вебе с подключённым GitHub |
 
 **Что в инструкции:** карта кода, команды проверки, порядок изменений (логика — в `core/` с тестом, строки — в трёх файлах переводов, панель — через генератор), выпуск версии, чек-лист «готово» и **красные линии**:
@@ -250,4 +251,4 @@ python -I -X utf8 tools/render_check.py   # все шаблоны панели �
 
 ---
 
-<p align="center"><sub>Разработка — ACDC.uz ⚡ · Репозиторий приватный</sub></p>
+<p align="center"><sub>Разработка — ACDC.uz ⚡</sub></p>
