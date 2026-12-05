@@ -1013,6 +1013,108 @@ def alerts_view() -> dict:
     }
 
 
+# ---------------- «ИИ» (только если ИИ включён в «Настроить» → «ИИ») ----------------
+
+AI_UID = f"{DOMAIN}_ai_analysis"
+AI_BUTTON_UID = f"{DOMAIN}_ai_analyze"
+AI_HOWTO = (
+    "**Как это работает.** ИИ-помощник, выбранный в «Коммуналка» → Настроить → ИИ: разбор и план, в выбранный срок получает "
+    "сводку: расход по месяцам за 2 года, начисления, оплаты, баланс и долг, наш прогноз, ступени тарифа и остаток соцнормы, температуру и прогноз погоды, "
+    "активные оповещения и необычный расход, дату показаний воды, отдачу в сеть. "
+    "Номер счёта, ФИО, адрес, логины и серийный номер счётчика не уходят. Числа плана ИИ берёт из нашего "
+    "прогноза и ступеней; ИИ-прогноз — его собственная оценка, рядом с нашей для сравнения. "
+    "Выключить — очистить поле «Какой ИИ отвечает»."
+)
+
+
+def ai_on() -> bool:
+    return AI_UID in REG
+
+
+def ai_summary_card() -> str:
+    return (
+        MACROS
+        + "{%- set a = '@A@' -%}"
+        "{%- if states(a) in ('unknown', 'unavailable', '') -%}\n"
+        "Разбора ещё не было. Нажмите «Разобрать сейчас» или дождитесь срока из настроек.\n"
+        "{%- else -%}\n"
+        "{%- if state_attr(a, 'important') %}\n> ⚠️ **{{ state_attr(a, 'important_text') or '' }}**\n{% endif %}\n"
+        "{{ state_attr(a, 'summary') or '' }}\n\n"
+        "_Разбор от {{ dt(a) }}_\n"
+        "{%- endif -%}"
+        "{%- set w = state_attr(a, 'warnings') or [] -%}"
+        "{%- if w %}\n\n_Замечания: {{ w | join('; ') }}_{% endif -%}"
+        "{%- if state_attr(a, 'error') %}\n\n**Последняя попытка не удалась:** {{ state_attr(a, 'error') }}{% endif -%}"
+        "{%- if state_attr(a, 'running') %}\n\n_Разбор идёт…_{% endif -%}"
+    ).replace("@A@", REG[AI_UID])
+
+
+def ai_utility_card(u: str) -> str:
+    return (
+        MACROS
+        + "{%- set a = '@A@' -%}{%- set p = '@P@' -%}"
+        "{%- set x = (state_attr(a, 'utilities') or {}).get('@U@') or {} -%}"
+        "{%- set v = states(p) | float(none) -%}"
+        "{%- if not x and v is none -%}\nРазбора по этой услуге ещё нет.\n{%- else -%}\n"
+        "{{ x.get('comment') or '' }}\n\n"
+        "| План на месяц | |\n|:--|--:|\n"
+        "| Можно потратить | {{ k(v) }} @UNIT@ |\n"
+        "| Это в деньгах | {{ n(state_attr(p, 'plan_sum')) }} сум |\n"
+        "| В день до конца месяца | {{ k(state_attr(p, 'per_day_units')) }} @UNIT@ |\n"
+        "{%- if x.get('tier_note') %}\n\n**Ступень:** {{ x.get('tier_note') }}{% endif %}"
+        "{%- if x.get('tips') %}\n\n**Советы:**\n{% for t in x.get('tips') %}\n- {{ t }}{% endfor %}{% endif %}\n"
+        "{%- endif -%}"
+    ).replace("@A@", REG[AI_UID]).replace("@P@", E(u, "ai_plan")).replace("@U@", u).replace("@UNIT@", UNIT[u])
+
+
+def ai_forecast_card() -> str:
+    rows, why = [], []
+    for u in present():
+        if not exists(u, "ai_forecast"):
+            continue
+        f = E(u, "ai_forecast")
+        rows.append(
+            f"\n| {NAMES[u]}, {UNIT[u]} | {{{{ k(state_attr('{f}', 'our_month_units')) }}}} "
+            f"| {{{{ k(states('{f}') | float(none)) }}}} | {{{{ k(state_attr('{f}', 'our_year_units')) }}}} "
+            f"| {{{{ k(state_attr('{f}', 'ai_year_units')) }}}} |"
+        )
+        # заголовок услуги печатается, если есть объяснение ИЛИ пометка — пометка не прилипает к чужой строке
+        why.append(
+            f"{{% set w = state_attr('{f}', 'ai_why') %}}{{% set nt = state_attr('{f}', 'forecast_note') %}}"
+            f"{{% if w or nt %}}\n\n**{NAMES[u]}:** {{{{ w or '' }}}}"
+            f"{{% if nt %}} _({{{{ nt }}}})_{{% endif %}}{{% endif %}}"
+        )
+    return (MACROS + "| | Наш, месяц | ИИ, месяц | Наш, 12 мес. | ИИ, 12 мес. |\n|:--|--:|--:|--:|--:|"
+            + "".join(rows) + "".join(why))
+
+
+def ai_view() -> dict:
+    cards = [md(ai_summary_card(), "ИИ: разбор")]
+    for u in present():
+        if exists(u, "ai_plan"):
+            cards.append(md(ai_utility_card(u), NAMES[u]))
+    if any(exists(u, "ai_forecast") for u in present()):
+        cards.append(md(ai_forecast_card(), "Наш прогноз и ИИ-прогноз"))
+    if AI_BUTTON_UID in REG:
+        cards.append({
+            "type": "buttons",
+            "entities": [{
+                "entity": REG[AI_BUTTON_UID],
+                "name": "Разобрать сейчас",
+                "icon": "mdi:robot",
+                "show_state": False,
+                "tap_action": {
+                    "action": "perform-action",
+                    "perform_action": "button.press",
+                    "target": {"entity_id": REG[AI_BUTTON_UID]},
+                    "confirmation": {"text": "Отправить сводку ИИ и получить разбор? Это платный запрос."},
+                },
+            }],
+        })
+    cards.append(md(AI_HOWTO))
+    return {"title": "ИИ", "path": "ai", "icon": "mdi:robot-outline", "cards": cards}
+
+
 def build() -> dict:
     global ENTRIES, REG
     ENTRIES = entries()
@@ -1024,8 +1126,8 @@ def build() -> dict:
         for r in (load("core.entity_registry") or {}).get("data", {}).get("entities", [])
         if r.get("platform") == DOMAIN and r.get("unique_id")
     }
-    views = [summary_view(), alerts_view(), gas_view(), power_view()] + ([water_view()] if has("water") else []) + [
-        forecast_view(), models_view(), years_view(), periods_view()]
+    views = [summary_view(), alerts_view(), gas_view(), power_view()] + ([water_view()] if has("water") else []) + (
+        [ai_view()] if ai_on() else []) + [forecast_view(), models_view(), years_view(), periods_view()]
     return {"title": "Коммуналка", "views": views}
 
 

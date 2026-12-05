@@ -20,11 +20,14 @@ LEVELS = (INFO, IMPORTANT, CRITICAL)
 
 KINDS = (
     "stale", "login", "norm", "step", "runway", "short5", "debt", "report",
-    "anomaly", "rule", "reconcile", "baseload",
+    "anomaly", "rule", "reconcile", "baseload", "ai",
 )
+KINDS_VERSION = 2
+NEW_KINDS = {2: ("ai",)}  # версия списка видов → виды, которые в ней появились
 
 DEFAULTS: dict[str, Any] = {
     "kinds": list(KINDS),
+    "kinds_version": KINDS_VERSION,
     "gas_stale_days": 8,
     "power_stale_days": 2,
     "runway_days": 14,
@@ -37,6 +40,19 @@ DEFAULTS: dict[str, Any] = {
     "voice": [],
     "flame_entity": "",
 }
+
+
+def upgrade_kinds(saved: dict[str, Any]) -> dict[str, Any]:
+    """Новые виды оповещений включаются один раз у тех, кто уже сохранял список; выключенное потом — не трогаем."""
+    if "kinds" not in saved:
+        return saved
+    version = int(saved.get("kinds_version") or 1)
+    if version >= KINDS_VERSION:
+        return saved
+    kinds = list(saved["kinds"])
+    for v in range(version + 1, KINDS_VERSION + 1):
+        kinds += [k for k in NEW_KINDS.get(v, ()) if k not in kinds]
+    return {**saved, "kinds": kinds, "kinds_version": KINDS_VERSION}
 
 PENALTY_RATE = 0.001  # 0,1 % в день
 PENALTY_CAP = 0.5     # не больше 50 % долга

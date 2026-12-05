@@ -43,7 +43,14 @@ for name in ("strings.json", "translations/ru.json", "translations/en.json"):
     check(f"{name}: поле и кнопка воды", ("name" in ent.get("number", {}).get("water_reading_input", {}),
           "name" in ent.get("button", {}).get("water_send_reading", {})), (True, True))
     check(f"{name}: действие воды", "send_water_reading" in data["services"], True)
-    check(f"{name}: шаги опций", sorted(data["options"]["step"]), ["alerts", "init", "polling"])
-    check(f"{name}: виды оповещений", len(data["selector"]["kinds"]["options"]), 12)
+    check(f"{name}: шаги опций", sorted(data["options"]["step"]), ["ai", "alerts", "init", "polling"])
+    check(f"{name}: меню опций", sorted(data["options"]["step"]["init"]["menu_options"]), ["ai", "alerts", "polling"])
+    check(f"{name}: виды оповещений", len(data["selector"]["kinds"]["options"]), 13)
+    ai_keys = ["ai_analysis"] + [f"{u}_ai_{k}" for u in ("gas", "power", "water") for k in ("plan", "forecast")]
+    check(f"{name}: сущности ИИ", [k for k in ai_keys if "name" not in ent.get("sensor", {}).get(k, {})], [])
+    check(f"{name}: кнопка ИИ", "name" in ent.get("button", {}).get("ai_analyze", {}), True)
+    check(f"{name}: действие ИИ", "ai_analyze" in data["services"], True)
+    check(f"{name}: частоты ИИ", sorted(data["selector"]["ai_frequency"]["options"]), ["day", "manual", "month", "week"])
+    check(f"{name}: нет службы ai_task", "no_ai_task" in data["options"].get("abort", {}), True)
     check(f"{name}: пасхалка", "ACDC.uz" in data["config"]["error"]["acdc"], True)
 finish()

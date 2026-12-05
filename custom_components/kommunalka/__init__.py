@@ -10,6 +10,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_interval
 
+from .ai import AI_KEY, ai_settings, ai_shape
 from .const import CONF_UTILITY, DOMAIN, UTILITY_GAS, UTILITY_WATER
 from .gas.coordinator import HududgazCabinetCoordinator
 from .gas.session import KEEPALIVE
@@ -17,8 +18,8 @@ from .hub import async_get_hub, get_hub
 from .power.coordinator import HetUzDataUpdateCoordinator, HetUzHistoryCoordinator
 from .water.coordinator import WaterCoordinator
 
-GAS_PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SELECT]
-POWER_PLATFORMS: list[Platform] = [Platform.SENSOR]
+GAS_PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SELECT, Platform.BUTTON]
+POWER_PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BUTTON]
 WATER_PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.NUMBER, Platform.BUTTON]
 SERVICE_SEND_WATER = "send_water_reading"
 SEND_WATER_SCHEMA = vol.Schema(
@@ -38,6 +39,17 @@ def _platforms(entry: ConfigEntry) -> list[Platform]:
     if _is_gas(entry):
         return GAS_PLATFORMS
     return WATER_PLATFORMS if _is_water(entry) else POWER_PLATFORMS
+
+
+def _ai_shape(hass: HomeAssistant, entry: ConfigEntry) -> tuple[bool, bool]:
+    """Форма сущностей ИИ записи — по общим настройкам ИИ, как их создаёт ai_entities.py.
+
+    Своя копия настроек записи (шаг «ИИ» пишет её в каждую запись) идёт первой: слушатель записи стартует сразу
+    при её обновлении, когда запись, из которой берутся общие (первая по порядку), может быть ещё прежней.
+    У записи, добавленной после настройки ИИ, своей копии нет — берём общие. Вне сохранения шага «ИИ» оба
+    источника совпадают, поэтому без смены ИИ форма та же и перезагрузки по кругу нет."""
+    own = entry.options.get(AI_KEY)
+    return ai_shape({AI_KEY: own if isinstance(own, dict) else ai_settings(hass)})
 
 
 def _water_coordinators(hass: HomeAssistant) -> list[WaterCoordinator]:
@@ -86,6 +98,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hub.register(entry, coordinator if _is_gas(entry) or _is_water(entry) else coordinator.history)
     hass.data[DOMAIN][f"{entry.entry_id}_scan"] = entry.options.get("scan_interval")
     hass.data[DOMAIN][f"{entry.entry_id}_alerts"] = entry.options.get("alerts")
+    hass.data[DOMAIN][f"{entry.entry_id}_ai"] = _ai_shape(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     await hass.config_entries.async_forward_entry_setups(entry, _platforms(entry))
     return True
@@ -97,6 +110,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator = hass.data[DOMAIN].pop(entry.entry_id, None)
         hass.data[DOMAIN].pop(f"{entry.entry_id}_scan", None)
         hass.data[DOMAIN].pop(f"{entry.entry_id}_alerts", None)
+        hass.data[DOMAIN].pop(f"{entry.entry_id}_ai", None)
         if coordinator is not None and not _is_gas(entry) and not _is_water(entry):
             await coordinator.async_shutdown()
         if _is_water(entry) and not _water_coordinators(hass):
@@ -114,6 +128,9 @@ async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
     Повторной загрузки газа избегаем: она лишний раз трогает кабинет."""
     if entry.options.get("scan_interval") != hass.data.get(DOMAIN, {}).get(f"{entry.entry_id}_scan"):
         await hass.config_entries.async_reload(entry.entry_id)
+        return
+    if _ai_shape(hass, entry) != hass.data.get(DOMAIN, {}).get(f"{entry.entry_id}_ai"):
+        await hass.config_entries.async_reload(entry.entry_id)  # сущности ИИ появляются / исчезают
         return
     if entry.options.get("alerts") == hass.data.get(DOMAIN, {}).get(f"{entry.entry_id}_alerts"):
         return  # поменялись только данные записи (сервер газа продлил токен) — проверять нечего

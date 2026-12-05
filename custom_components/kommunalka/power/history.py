@@ -382,3 +382,24 @@ def compare_with_last_year(days: list[Day]) -> dict[str, dict[str, Any]]:
             "change_pct": change,
         }
     return out
+
+
+def month_rows(months: list[dict[str, Any]], paid_daily: list[tuple[date, float]]) -> list[dict[str, Any]]:
+    """Bills by month for the AI digest: kWh, accrued and paid sums, oldest first."""
+    paid: dict[str, float] = {}
+    for day, amount in paid_daily:
+        key = day.strftime("%Y-%m")
+        paid[key] = paid.get(key, 0.0) + amount
+    out = []
+    for m in months:
+        period = str(m.get("period") or "")[:7]
+        if len(period) != 7:
+            continue
+        kwh, total = m.get("totalCalcKwh"), m.get("totalSum")
+        out.append({
+            "month": period,
+            "units": None if kwh is None else round(kwh / WH_PER_KWH, 1),
+            "accrued": None if total is None else round(total / TIYIN_PER_SUM, 2),
+            "paid": round(paid[period], 2) if period in paid else None,
+        })
+    return sorted(out, key=lambda r: r["month"])

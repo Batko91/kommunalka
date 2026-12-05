@@ -51,6 +51,7 @@ from .history import (
     export_months,
     has_export,
     month_bills,
+    month_rows,
     month_start,
     month_tiers,
     parse_date,
@@ -310,6 +311,8 @@ class HetUzHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "daily": self.days_all,
             "reading_dates": self.reading_dates,
             "months": months,
+            "month_rows": month_rows(months, self._paid_daily),
+            "export_months": ((data.get("export") or {}).get("months") or []),
         }
 
     async def _payments_since(self, start: date) -> list[dict[str, Any]]:

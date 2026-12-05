@@ -262,6 +262,7 @@ class WaterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "closed_month": closed,
             "reading_due": parse.reading_due(last_day, today) if data else False,
             "intervals": data.get("intervals") or [],
+            "month_rows": parse.month_rows(months),
             "last_reading": {"date": last_day.isoformat() if last_day else None, "value": last.get("value")},
         }
 

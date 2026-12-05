@@ -22,3 +22,5 @@ send_water_reading:
       default: false
       selector:
         boolean:
+
+ai_analyze: {}

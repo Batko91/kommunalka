@@ -28,6 +28,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_UTILITY, DOMAIN, UTILITY_GAS, UTILITY_POWER, UTILITY_WATER
+from .ai import SERVICE as AI_SERVICE, KommunalkaAI
 from .core import alerts, analysis, weather
 from .power.forecast import EXCLUDED as POWER_GAP, billing_ratio
 
@@ -81,6 +82,7 @@ class KommunalkaHub:
         self._unsubs: list[Callable[[], None]] = []
         self._lock = asyncio.Lock()
         self._pending: Callable[[], None] | None = None  # отложенный полный прогон (один на все записи)
+        self.ai = KommunalkaAI(self)  # ИИ-разбор (ai.py) — дополнительная функция, по умолчанию выключена
 
     # ---------- жизненный цикл ----------
 
@@ -94,13 +96,16 @@ class KommunalkaHub:
             data = await store.async_load()
             if isinstance(data, dict):
                 setattr(self, attr, {**getattr(self, attr), **data})
+        await self.ai.async_load()
         self._unsubs += [
             async_track_time_interval(self.hass, self.async_check, CHECK_EVERY, name="kommunalka alerts"),
             async_track_time_change(self.hass, self._async_weather_tick, hour=[6, 18], minute=5, second=0),
             async_track_time_change(self.hass, self._async_navien_tick, hour=0, minute=20, second=0),
+            async_track_time_change(self.hass, self.ai.async_tick, minute=30, second=0),
             self.hass.bus.async_listen("mobile_app_notification_action", self._async_on_action),
         ]
         self.hass.services.async_register(DOMAIN, "acknowledge", self._async_service_ack)
+        self.hass.services.async_register(DOMAIN, AI_SERVICE, self.ai.async_service)
         _LOGGER.info("Коммуналка: хаб запущен — сделано в ACDC.uz ⚡")
 
     async def async_stop(self) -> None:
@@ -111,6 +116,8 @@ class KommunalkaHub:
             unsub()
         self._unsubs.clear()
         self.hass.services.async_remove(DOMAIN, "acknowledge")
+        self.hass.services.async_remove(DOMAIN, AI_SERVICE)
+        await self.ai.async_save()
         await self._alert_store.async_save(self.alert_state)
 
     def register(self, entry: ConfigEntry, coordinator: Any) -> None:
@@ -159,7 +166,7 @@ class KommunalkaHub:
             if isinstance(entry.options.get(OPTIONS_KEY), dict):
                 saved = entry.options[OPTIONS_KEY]
                 break
-        s = {**alerts.DEFAULTS, **saved}
+        s = {**alerts.DEFAULTS, **alerts.upgrade_kinds(saved)}
         # пока владелец не сохранил настройки: пуш — на все телефоны, голос — все Яндекс Станции
         if "notify" not in saved:
             s["notify"] = self.default_notify()
@@ -263,7 +270,8 @@ class KommunalkaHub:
                     found["weather_month"] = {**(found.get("weather_month") or {}), "units": cur["units"],
                                               "fact": cur.get("so_far"), "temp": cur.get("temp"), "source": "forecast"}
             self.found[utility] = found
-            self.snapshots[utility] = {k: v for k, v in snap.items() if k not in ("daily", "osv_months", "months", "reading_dates")}
+            self.snapshots[utility] = {k: v for k, v in snap.items() if k not in (
+                "daily", "osv_months", "months", "reading_dates", "month_rows", "export_months")}
             snap.update(analysis.for_alerts(found))
             conds = alerts.rules(snap, settings, today)
             self.active[utility] = [c.as_dict() for c in conds]
@@ -278,6 +286,11 @@ class KommunalkaHub:
                 conditions.append(alerts.Condition(
                     utility, "login", "setup", alerts.IMPORTANT, f"{alerts.NAMES[utility]}: нужен вход",
                     "Кабинет просит войти заново. Настройки → Устройства и службы → Коммуналка."))
+        ai_cond = self.ai.condition(settings)
+        if ai_cond:
+            conditions.append(ai_cond)
+            # и в список активных услуги — его показывают «Активные оповещения» и вкладка «Оповещения»
+            self.active.setdefault(ai_cond.utility, []).append(ai_cond.as_dict())
         self._models_store.async_delay_save(lambda: self.models_cache, 10)
         await self._deliver_all(conditions, settings, now)
         self._notify_listeners()

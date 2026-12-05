@@ -350,9 +350,10 @@ class KommunalkaOptionsFlow(OptionsFlow):
     """Оповещения — одни на обе записи (сохраняются в каждую); у света ещё интервал опроса."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        options = ["alerts", "ai"]
         if self.config_entry.data.get(CONF_UTILITY) == UTILITY_POWER:
-            return self.async_show_menu(step_id="init", menu_options=["alerts", "polling"])
-        return await self.async_step_alerts()
+            options.append("polling")
+        return self.async_show_menu(step_id="init", menu_options=options)
 
     async def async_step_polling(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
@@ -375,6 +376,7 @@ class KommunalkaOptionsFlow(OptionsFlow):
                 if key in values:
                     values[key] = int(values[key])
             values.setdefault("flame_entity", "")
+            values["kinds_version"] = alerts.KINDS_VERSION
             for other in self.hass.config_entries.async_entries(DOMAIN):
                 if other.entry_id != self.config_entry.entry_id:
                     self.hass.config_entries.async_update_entry(other, options={**other.options, OPTIONS_KEY: values})
@@ -405,3 +407,28 @@ class KommunalkaOptionsFlow(OptionsFlow):
         })
         suggested = {k: v for k, v in current.items() if v not in (None, "")}
         return self.async_show_form(step_id="alerts", data_schema=self.add_suggested_values_to_schema(schema, suggested))
+
+    async def async_step_ai(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """ИИ-разбор — дополнительная функция; настройка общая для всех записей (сохраняется в каждую)."""
+        from .ai import AI_KEY, ai_settings
+        from .core import ai_schedule
+
+        # службы нет, а ИИ включён (помощника удалили) — форму всё равно показываем: иначе ИИ не выключить
+        if not self.hass.services.has_service("ai_task", "generate_data") and not ai_settings(self.hass).get("entity"):
+            return self.async_abort(reason="no_ai_task")
+        if user_input is not None:
+            values = {"entity": user_input.get("entity") or "", "frequency": user_input["frequency"],
+                      "forecast": bool(user_input.get("forecast"))}
+            for other in self.hass.config_entries.async_entries(DOMAIN):
+                if other.entry_id != self.config_entry.entry_id:
+                    self.hass.config_entries.async_update_entry(other, options={**other.options, AI_KEY: values})
+            return self.async_create_entry(data={**self.config_entry.options, AI_KEY: values})
+        schema = vol.Schema({
+            vol.Optional("entity"): sel.EntitySelector(sel.EntitySelectorConfig(domain="ai_task")),
+            vol.Required("frequency"): sel.SelectSelector(sel.SelectSelectorConfig(
+                options=list(ai_schedule.FREQUENCIES), mode=sel.SelectSelectorMode.LIST,
+                translation_key="ai_frequency")),
+            vol.Required("forecast"): sel.BooleanSelector(),
+        })
+        suggested = {k: v for k, v in ai_settings(self.hass).items() if v not in (None, "")}
+        return self.async_show_form(step_id="ai", data_schema=self.add_suggested_values_to_schema(schema, suggested))

@@ -227,3 +227,11 @@ def reading_due(last_day: date | None, today: date, from_day: int = REMIND_FROM_
 def monthly_m3(rows: list[dict[str, Any]]) -> dict[tuple[int, int], float]:
     """{(год, месяц): м³} для прогноза."""
     return {(m["start"].year, m["start"].month): m["m3_total"] for m in rows if m.get("m3_total") is not None}
+
+
+def month_rows(months: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Месяцы воды для ИИ-сводки: м³, начислено, оплачено; старые первыми."""
+    rows = [m for m in months if m.get("start")]
+    return [{"month": m["start"].strftime("%Y-%m"), "units": m.get("m3_total"),
+             "accrued": m.get("charged"), "paid": m.get("paid")}
+            for m in sorted(rows, key=lambda m: m["start"])]

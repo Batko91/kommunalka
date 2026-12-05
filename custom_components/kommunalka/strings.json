@@ -99,7 +99,8 @@
         "title": "Options",
         "menu_options": {
           "alerts": "Alerts",
-          "polling": "HET.uz polling"
+          "polling": "HET.uz polling",
+          "ai": "AI: analysis and plan"
         }
       },
       "polling": {
@@ -125,7 +126,19 @@
           "power_steps": "Power: monthly thresholds, kWh (comma-separated)",
           "flame_entity": "Navien: flame sensor"
         }
+      },
+      "ai": {
+        "title": "AI: analysis, plan and AI forecast",
+        "description": "Optional feature. On the chosen schedule the AI reviews gas, power and water use, makes a plan for the month (to stay below the next, more expensive tariff step) and gives tips.\n\n**Sent to the AI:** monthly use for 2 years, charges, payments, balance and debt, our forecast, tariff steps and the remaining social norm, temperature and weather forecast, active alerts and unusual use, the water reading date, export to the grid.\n**Never sent:** account number, full name, address, logins and passwords, meter serial number.\n\nFirst add an AI assistant to Home Assistant — for example the Anthropic integration (the API key goes there) — and raise its «Maximum tokens» to 8000. Clear the field to turn the feature off.",
+        "data": {
+          "entity": "AI assistant (empty — off)",
+          "frequency": "How often",
+          "forecast": "AI forecast next to ours"
+        }
       }
+    },
+    "abort": {
+      "no_ai_task": "This Home Assistant has no ai_task.generate_data action (2025.8 or newer is needed)."
     }
   },
   "entity": {
@@ -423,6 +436,27 @@
       },
       "water_penalty_estimate": {
         "name": "Late fee (estimate)"
+      },
+      "ai_analysis": {
+        "name": "AI: analysis"
+      },
+      "gas_ai_plan": {
+        "name": "AI: month plan"
+      },
+      "gas_ai_forecast": {
+        "name": "AI forecast for the month"
+      },
+      "power_ai_plan": {
+        "name": "AI: month plan"
+      },
+      "power_ai_forecast": {
+        "name": "AI forecast for the month"
+      },
+      "water_ai_plan": {
+        "name": "AI: month plan"
+      },
+      "water_ai_forecast": {
+        "name": "AI forecast for the month"
       }
     },
     "select": {
@@ -441,6 +475,9 @@
     "button": {
       "water_send_reading": {
         "name": "Send reading"
+      },
+      "ai_analyze": {
+        "name": "Analyze now (AI)"
       }
     }
   },
@@ -458,7 +495,16 @@
         "anomaly": "Unusual usage",
         "rule": "Meter frozen, missing day, no gas in frost",
         "reconcile": "Bill does not reconcile",
-        "baseload": "Home baseload grew"
+        "baseload": "Home baseload grew",
+        "ai": "AI: important"
+      }
+    },
+    "ai_frequency": {
+      "options": {
+        "day": "Every day",
+        "week": "Weekly (from Monday)",
+        "month": "Monthly (from the 3rd)",
+        "manual": "Button only"
       }
     }
   },
@@ -492,6 +538,10 @@
           "description": "Send even if it is more than 100 m³ above the last reading."
         }
       }
+    },
+    "ai_analyze": {
+      "name": "AI: analyze now",
+      "description": "Ask the AI to review usage and make a plan now (same as the «Analyze now» button). A paid request to the chosen AI."
     }
   }
 }

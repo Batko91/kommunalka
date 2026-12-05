@@ -34,6 +34,11 @@ for block in (PKG / "hub_sensor.py").read_text(encoding="utf-8").split("HubSenso
     if '"water")' in block.split("value_fn")[0]:
         keys["water"].append(block.split('"')[1])
 keys["water"] += ["reading_input_7", "send_reading"]  # поле показания (счётчик loc_id 7) и кнопка
+AI_KEYS = ("ai_plan", "ai_forecast")
+for _u in UTILS:
+    keys[_u] += list(AI_KEYS)
+GLOBAL_AI = {"kommunalka_ai_analysis": "sensor.kommunalka_ai_analysis",
+             "kommunalka_ai_analyze": "button.kommunalka_ai_analyze"}
 selects = {"osv_year", "osv_month"}
 
 
@@ -45,19 +50,26 @@ def entity_id(u: str, k: str) -> str:
     return f"{'select' if k in selects else 'sensor'}.{u}_{k}"
 
 
-tmp = Path(tempfile.mkdtemp(prefix="kommunalka_ui_"))
-(tmp / "storage").mkdir()
-(tmp / "storage" / "core.config_entries").write_text(json.dumps({"data": {"entries": [
-    {"domain": "kommunalka", "entry_id": EIDS[u], "data": {"utility": u}} for u in UTILS
-] + [{"domain": "hududgaz_cabinet", "entry_id": "OLD", "data": {}}]}}), encoding="utf-8")
-(tmp / "storage" / "core.entity_registry").write_text(json.dumps({"data": {"entities": [
-    {"platform": "kommunalka", "unique_id": f"{EIDS[u]}_{k}", "entity_id": entity_id(u, k)}
-    for u in UTILS for k in list(keys[u]) + (sorted(selects) if u == "gas" else [])
-]}}), encoding="utf-8")
-os.environ["KOMMUNALKA_STORAGE"] = str(tmp / "storage")
-os.environ["KOMMUNALKA_STAGE"] = str(tmp / "stage")
-runpy.run_path(str(ROOT / "tools" / "kommunalka_dashboard.py"), run_name="__main__")
-cfg = json.loads((tmp / "stage" / "kommunalka_ui.json").read_text(encoding="utf-8"))
+def run_generator(with_ai: bool) -> dict:
+    tmp = Path(tempfile.mkdtemp(prefix="kommunalka_ui_"))
+    (tmp / "storage").mkdir()
+    (tmp / "storage" / "core.config_entries").write_text(json.dumps({"data": {"entries": [
+        {"domain": "kommunalka", "entry_id": EIDS[u], "data": {"utility": u}} for u in UTILS
+    ] + [{"domain": "hududgaz_cabinet", "entry_id": "OLD", "data": {}}]}}), encoding="utf-8")
+    ents = [{"platform": "kommunalka", "unique_id": f"{EIDS[u]}_{k}", "entity_id": entity_id(u, k)}
+            for u in UTILS for k in list(keys[u]) + (sorted(selects) if u == "gas" else [])
+            if with_ai or k not in AI_KEYS]
+    if with_ai:
+        ents += [{"platform": "kommunalka", "unique_id": uid, "entity_id": eid} for uid, eid in GLOBAL_AI.items()]
+    (tmp / "storage" / "core.entity_registry").write_text(json.dumps({"data": {"entities": ents}}), encoding="utf-8")
+    os.environ["KOMMUNALKA_STORAGE"] = str(tmp / "storage")
+    os.environ["KOMMUNALKA_STAGE"] = str(tmp / "stage")
+    runpy.run_path(str(ROOT / "tools" / "kommunalka_dashboard.py"), run_name="__main__")
+    return json.loads((tmp / "stage" / "kommunalka_ui.json").read_text(encoding="utf-8"))
+
+
+cfg_off = run_generator(False)
+cfg = run_generator(True)
 
 # ---- синтетические состояния ----
 months_gas = [
@@ -199,6 +211,18 @@ FULL = {
     "sensor.gas_flame_hours_yesterday": ("9.5", {}),
     "sensor.power_baseload": ("631", {"now_w": 1306.0, "before_w": 631.0, "year_ago_w": 1066.0, "rising": False}),
     "sensor.power_cooling_rate": ("1.1", {"t_base": 24.5}),
+    "sensor.kommunalka_ai_analysis": ("2026-12-07T08:30:00+05:00", {
+        "summary": "Декабрь холоднее нормы, газ идёт по плану.", "important": True,
+        "important_text": "Свет: до второй ступени осталось 20 кВт·ч.",
+        "utilities": {"gas": {"comment": "Холоднее нормы на 2 °C.", "tier_note": "До конца нормы 350 м³.",
+                              "tips": ["Ночью 18 °C"]}},
+        "warnings": ["Свет: ИИ ошибся в числах"], "error": "", "running": False}),
+    "sensor.gas_ai_plan": ("620.4", {"plan_sum": 790000.0, "per_day_units": 18.2, "tier_note": "x",
+                                     "comment": "c", "tips": []}),
+    "sensor.gas_ai_forecast": ("640", {"ai_year_units": 3900.0, "ai_why": "Холодный декабрь.", "forecast_note": "",
+                                       "our_month_units": 619.4, "our_year_units": 3700.5}),
+    "sensor.power_ai_forecast": ("unknown", {"ai_year_units": None, "ai_why": "", "forecast_note": "ИИ ошибся в числах",
+                                             "our_month_units": 410.2, "our_year_units": 5200.0}),
 }
 
 
@@ -240,7 +264,8 @@ def walk(node, path=""):
 
 
 errors: list[str] = []
-known = {entity_id(u, k) for u in UTILS for k in keys[u]} | {entity_id("gas", k) for k in selects}
+known = ({entity_id(u, k) for u in UTILS for k in keys[u]} | {entity_id("gas", k) for k in selects}
+         | set(GLOBAL_AI.values()))
 cards = list(walk(cfg))
 used: set[str] = set()
 for where, card in cards:
@@ -280,6 +305,12 @@ if not egg or "ACDC.uz" in env_for(FULL, datetime(2027, 6, 1)).from_string(egg[0
     errors.append("пасхалка: «ACDC.uz» должна показываться на «Сводке» только 5 декабря")
 elif "ACDC.uz" not in env_for(FULL, datetime(2027, 12, 5)).from_string(egg[0]["content"]).render():
     errors.append("пасхалка: 5 декабря не показалась")
+if "ai" not in [v.get("path") for v in cfg["views"]]:
+    errors.append("нет вкладки «ИИ» при включённом ИИ")
+if "ai" in [v.get("path") for v in cfg_off["views"]]:
+    errors.append("вкладка «ИИ» есть при выключенном ИИ")
+if len(cfg_off["views"]) != len(cfg["views"]) - 1:
+    errors.append("при выключенном ИИ изменилось что-то кроме вкладки «ИИ»")
 print("вкладки:", [v["title"] for v in cfg["views"]])
 print(f"карточек: {len(cards)}; отрисовано markdown: {rendered}; сущностей задействовано: {len(used)} из {len(known)}")
 print("не на панели:", sorted(known - used))
