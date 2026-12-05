@@ -1,0 +1,488 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Коммуналка",
+        "description": "Что подключить?",
+        "menu_options": {
+          "gas": "Газ (Hududgaz)",
+          "power": "Свет (HET.uz)",
+          "water": "Вода (Сувсоз)"
+        }
+      },
+      "gas": {
+        "title": "Hududgaz — вход в кабинет",
+        "description": "Вход на cabinetaskug.hududgaz.uz: те же логин и пароль, что на сайте (вкладка «Через логин»).\n\n• Нет учётной записи — на сайте «Зарегистрироваться»: нужен только свой номер телефона, придёт SMS.\n• Забыли пароль — «Восстановить пароль» в окне входа на сайте (SMS-код).\n\nНа следующем шаге — код с картинки. Пароль в Home Assistant не сохраняется.",
+        "data": {
+          "phone": "Логин (как на сайте)",
+          "password": "Пароль"
+        }
+      },
+      "captcha": {
+        "title": "Код с картинки",
+        "description": "Введите символы с картинки:\n\n{captcha}\n\n{error_hint}",
+        "data": {
+          "captcha_result": "Код с картинки"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Повторный вход в кабинет",
+        "description": "Токен устарел. Введите пароль заново, затем капчу.",
+        "data": {
+          "phone": "Логин (как на сайте)",
+          "password": "Пароль"
+        }
+      },
+      "power": {
+        "title": "HET.uz",
+        "description": "Логин — персональный номер потребителя (лицевой счёт, 11–13 цифр: в договоре и книжке учёта электроэнергии).\n\nПароль приходит SMS с номера 2100: на cabinet.het.uz в форме получения пароля — номер, код с картинки, «Получить пароль по СМС».\n\nВход на сайт через ONE.ID присылает новый пароль — тогда обновите его здесь: Коммуналка → Свет → ⋮ → «Перенастроить».",
+        "data": {
+          "login": "Персональный номер (лицевой счёт)",
+          "password": "Пароль"
+        }
+      },
+      "reconfigure": {
+        "title": "Свет: новый пароль",
+        "description": "Введите новый пароль из SMS (номер 2100). Номер счёта не меняется.",
+        "data": {
+          "password": "Пароль"
+        }
+      },
+      "water": {
+        "title": "Вода (Сувсоз)",
+        "description": "Лицевой счёт воды — как на сайте cabinet.uzsuv.uz (в квитанции «Сувсоз»).\n\nДальше кабинет пришлёт SMS с кодом на телефон, привязанный к счёту. Если в кабинете задан свой пароль («Изменить пароль»), вместо SMS спросим его.{message}",
+        "data": {
+          "account": "Лицевой счёт"
+        }
+      },
+      "water_code": {
+        "title": "Вода: код из SMS",
+        "description": "Введите код из SMS. Код в Home Assistant не сохраняется.",
+        "data": {
+          "code": "Код из SMS"
+        }
+      },
+      "water_pin": {
+        "title": "Вода: пароль кабинета",
+        "description": "В кабинете задан свой пароль — введите его. Пароль хранится в Home Assistant, чтобы интеграция сама входила заново.",
+        "data": {
+          "pin": "Пароль кабинета"
+        }
+      },
+      "water_reauth": {
+        "title": "Вода: войти заново",
+        "description": "Кабинет воды перестал принимать вход. Нажмите «Отправить» — кабинет пришлёт SMS с кодом (или спросим пароль, если он задан в кабинете).{message}"
+      }
+    },
+    "error": {
+      "invalid_auth": "Неверный логин или пароль.",
+      "cannot_connect": "Не удалось связаться с кабинетом.",
+      "unknown": "Произошла непредвиденная ошибка.",
+      "invalid_captcha": "Неверный код с картинки. Попробуйте ещё раз.",
+      "acdc": "⚡ «Коммуналку» сделал ACDC.uz — https://acdc.uz. А теперь введите настоящий логин 🙂",
+      "invalid_code": "Неверный код из SMS.",
+      "invalid_pin": "Неверный пароль кабинета.",
+      "invalid_account": "Лицевой счёт — только цифры.",
+      "no_phone": "К счёту не привязан телефон. Привяжите номер на сайте cabinet.uzsuv.uz и попробуйте снова.",
+      "sms_limit": "Кабинет не отправил SMS: {message}"
+    },
+    "abort": {
+      "already_configured": "Этот счёт уже добавлен.",
+      "captcha_unavailable": "Кабинет не отдал капчу. Попробуйте позже.",
+      "reauth_successful": "Вход обновлён.",
+      "reconfigure_successful": "Пароль обновлён."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Настройки",
+        "menu_options": {
+          "alerts": "Оповещения",
+          "polling": "Опрос кабинета HET.uz"
+        }
+      },
+      "polling": {
+        "title": "Опрос HET.uz",
+        "data": {
+          "scan_interval": "Интервал обновления (секунды)"
+        }
+      },
+      "alerts": {
+        "title": "Оповещения (общие для газа и света)",
+        "description": "Одни настройки на обе записи. Обычные оповещения — уведомление в HA; важные — ещё пуш на телефон с кнопками «Понял» и «Открыть»; критичные (долг) — ещё Алиса, только в разрешённые часы, и повтор раз в сутки до «Понял».",
+        "data": {
+          "notify": "Пуш на телефоны",
+          "voice": "Алиса: колонки для критичных",
+          "voice_from": "Алиса говорит с (час)",
+          "voice_to": "до (час)",
+          "kinds": "Какие оповещения включены",
+          "gas_stale_days": "Газ: данные устарели через, дней",
+          "power_stale_days": "Свет: данные устарели через, дней",
+          "runway_days": "Баланс на исходе: меньше, дней",
+          "norm_pct": "Газ: предупредить при доле соцнормы, %",
+          "norm_soon_days": "Газ: норма кончится через, дней",
+          "power_steps": "Свет: пороги месяца, кВт·ч (через запятую)",
+          "flame_entity": "Navien: датчик пламени"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "gas_balance": {
+        "name": "Баланс"
+      },
+      "gas_last_payment": {
+        "name": "Последний платёж"
+      },
+      "gas_last_payment_date": {
+        "name": "Дата последнего платежа"
+      },
+      "gas_accrued_this_month": {
+        "name": "Начислено за месяц"
+      },
+      "gas_paid_this_month": {
+        "name": "Оплачено за месяц"
+      },
+      "gas_used_gas_this_month": {
+        "name": "Расход газа за месяц"
+      },
+      "gas_meter_reading": {
+        "name": "Показание счётчика"
+      },
+      "gas_meter_last_check": {
+        "name": "Дата последнего показания"
+      },
+      "gas_osv": {
+        "name": "ОСВ за выбранный месяц"
+      },
+      "gas_forecast_month_gas": {
+        "name": "Прогноз расхода за месяц"
+      },
+      "gas_forecast_month_cost": {
+        "name": "Прогноз начисления за месяц"
+      },
+      "gas_forecast_year_gas": {
+        "name": "Прогноз расхода на 12 месяцев"
+      },
+      "gas_forecast_year_cost": {
+        "name": "Прогноз начислений на 12 месяцев"
+      },
+      "gas_balance_enough_until": {
+        "name": "Баланса хватит до"
+      },
+      "gas_recommended_payment": {
+        "name": "Рекомендуемый платёж в месяц"
+      },
+      "gas_tariff_price": {
+        "name": "Цена м³ сейчас"
+      },
+      "gas_tariff_tier_limit": {
+        "name": "Граница текущей ступени"
+      },
+      "gas_tariff_remaining": {
+        "name": "До следующей ступени"
+      },
+      "gas_readings_daily": {
+        "name": "Расход в сутки (7 дней)"
+      },
+      "power_balance": {
+        "name": "Баланс"
+      },
+      "power_last_crawl_reading": {
+        "name": "Показания счётчика"
+      },
+      "power_last_crawl_date": {
+        "name": "Дата показаний"
+      },
+      "power_last_payment": {
+        "name": "Последний платёж"
+      },
+      "power_last_payment_date": {
+        "name": "Дата последнего платежа"
+      },
+      "power_current_month_calc_kwh": {
+        "name": "Потребление за текущий месяц"
+      },
+      "power_current_month_calc_sum": {
+        "name": "Начисление за текущий месяц"
+      },
+      "power_eco_current_month_calc_kwh": {
+        "name": "Передано в сеть за текущий месяц"
+      },
+      "power_current_tariff_price": {
+        "name": "Текущая цена кВт·ч"
+      },
+      "power_yesterday_consumption": {
+        "name": "Потребление за вчера"
+      },
+      "power_last_month_consumption": {
+        "name": "Потребление за прошлый месяц"
+      },
+      "power_last_month_charge": {
+        "name": "Начисление за прошлый месяц"
+      },
+      "power_year_consumption": {
+        "name": "Потребление с начала года"
+      },
+      "power_year_charge": {
+        "name": "Начисление с начала года"
+      },
+      "power_month_payments": {
+        "name": "Оплачено в этом месяце"
+      },
+      "power_year_payments": {
+        "name": "Оплачено с начала года"
+      },
+      "power_history_loaded_to": {
+        "name": "История загружена по"
+      },
+      "power_month_to_date_year_ago": {
+        "name": "Этот месяц год назад (те же даты)"
+      },
+      "power_year_to_date_year_ago": {
+        "name": "С начала года год назад (те же даты)"
+      },
+      "power_forecast_month_energy": {
+        "name": "Прогноз расхода за месяц"
+      },
+      "power_forecast_month_cost": {
+        "name": "Прогноз начисления за месяц"
+      },
+      "power_forecast_year_energy": {
+        "name": "Прогноз расхода на 12 месяцев"
+      },
+      "power_forecast_year_cost": {
+        "name": "Прогноз начислений на 12 месяцев"
+      },
+      "power_balance_enough_until": {
+        "name": "Баланса хватит до"
+      },
+      "power_recommended_payment": {
+        "name": "Рекомендуемый платёж"
+      },
+      "gas_alerts_active": {
+        "name": "Активных оповещений"
+      },
+      "power_alerts_active": {
+        "name": "Активных оповещений"
+      },
+      "gas_login_ok": {
+        "name": "Вход в кабинет",
+        "state": {
+          "ok": "в порядке",
+          "login_required": "нужен вход"
+        }
+      },
+      "power_login_ok": {
+        "name": "Вход в кабинет",
+        "state": {
+          "ok": "в порядке",
+          "login_required": "нужен вход"
+        }
+      },
+      "gas_penalty_estimate": {
+        "name": "Пеня (оценка)"
+      },
+      "power_penalty_estimate": {
+        "name": "Пеня (оценка)"
+      },
+      "gas_anomaly_last": {
+        "name": "Последняя аномалия"
+      },
+      "power_anomaly_last": {
+        "name": "Последняя аномалия"
+      },
+      "gas_reconcile_last": {
+        "name": "Сверка начисления, расхождение"
+      },
+      "power_reconcile_last": {
+        "name": "Сверка начисления, расхождение"
+      },
+      "gas_weather_temperature": {
+        "name": "Средняя температура за сутки"
+      },
+      "gas_model_heat_rate": {
+        "name": "Модель: м³ на градусо-день"
+      },
+      "gas_model_base_load": {
+        "name": "Модель: м³ в сутки без отопления"
+      },
+      "gas_model_balance_temp": {
+        "name": "Модель: отопление ниже"
+      },
+      "gas_model_error": {
+        "name": "Модель: ошибка CV(RMSE)"
+      },
+      "gas_normalized_year": {
+        "name": "Год при обычной погоде"
+      },
+      "gas_change_without_weather": {
+        "name": "К прошлому году без учёта погоды"
+      },
+      "gas_forecast_month_weather": {
+        "name": "Прогноз месяца по погоде"
+      },
+      "gas_heating_month": {
+        "name": "Отопление за месяц"
+      },
+      "gas_base_month": {
+        "name": "Вода и плита за месяц"
+      },
+      "gas_heating_share_year": {
+        "name": "Доля отопления за год"
+      },
+      "gas_navien_gas_per_hour": {
+        "name": "Navien: м³ на час горения"
+      },
+      "gas_flame_hours_yesterday": {
+        "name": "Navien: часы горения за сутки"
+      },
+      "power_baseload": {
+        "name": "Фон дома"
+      },
+      "power_cooling_rate": {
+        "name": "Кондиционер: кВт·ч на градусо-день"
+      },
+      "water_balance": {
+        "name": "Баланс"
+      },
+      "water_tariff_price": {
+        "name": "Тариф за м³"
+      },
+      "water_month_water": {
+        "name": "Начислено м³ в этом месяце"
+      },
+      "water_month_charge": {
+        "name": "Начислено в этом месяце"
+      },
+      "water_last_month_water": {
+        "name": "Прошлый месяц, м³"
+      },
+      "water_last_month_charge": {
+        "name": "Прошлый месяц, начислено"
+      },
+      "water_year_water": {
+        "name": "С начала года, м³"
+      },
+      "water_year_charge": {
+        "name": "С начала года, начислено"
+      },
+      "water_year_payments": {
+        "name": "С начала года, оплачено"
+      },
+      "water_last_payment": {
+        "name": "Последний платёж"
+      },
+      "water_last_payment_date": {
+        "name": "Дата последнего платежа"
+      },
+      "water_meter_reading": {
+        "name": "Показание счётчика"
+      },
+      "water_last_reading_date": {
+        "name": "Дата последнего показания"
+      },
+      "water_inspect_until": {
+        "name": "Госпроверка счётчика до"
+      },
+      "water_forecast_month_cost": {
+        "name": "Прогноз начисления за месяц"
+      },
+      "water_forecast_year_cost": {
+        "name": "Прогноз на 12 месяцев"
+      },
+      "water_forecast_year_water": {
+        "name": "Прогноз на 12 месяцев, м³"
+      },
+      "water_balance_enough_until": {
+        "name": "Баланса хватит до"
+      },
+      "water_recommended_payment": {
+        "name": "Рекомендуемый платёж"
+      },
+      "water_alerts_active": {
+        "name": "Активных оповещений"
+      },
+      "water_login_ok": {
+        "name": "Вход в кабинет",
+        "state": {
+          "ok": "в порядке",
+          "login_required": "нужен вход"
+        }
+      },
+      "water_penalty_estimate": {
+        "name": "Пеня (оценка)"
+      }
+    },
+    "select": {
+      "gas_osv_year": {
+        "name": "ОСВ: год"
+      },
+      "gas_osv_month": {
+        "name": "ОСВ: месяц"
+      }
+    },
+    "number": {
+      "water_reading_input": {
+        "name": "Показание для передачи{meter}"
+      }
+    },
+    "button": {
+      "water_send_reading": {
+        "name": "Передать показание"
+      }
+    }
+  },
+  "selector": {
+    "kinds": {
+      "options": {
+        "stale": "Данные не обновляются",
+        "login": "Нужен вход",
+        "norm": "Газ: соцнорма",
+        "step": "Свет: ступени месяца",
+        "runway": "Баланс на исходе",
+        "short5": "Баланса не хватит на месяц (с 5-го)",
+        "debt": "Долг (критично, с Алисой)",
+        "report": "Итоги месяца",
+        "anomaly": "Необычный расход",
+        "rule": "Счётчик застыл, пропуск дня, нет газа в мороз",
+        "reconcile": "Начисление не сходится",
+        "baseload": "Вырос фон дома"
+      }
+    }
+  },
+  "issues": {
+    "login_required": {
+      "title": "Коммуналка: {name} — нужен вход",
+      "description": "Кабинет перестал принимать вход. Настройки → Устройства и службы → Коммуналка → «{name}»: у газа — войти заново (логин, пароль, код с картинки); у света — «Перенастроить» и новый пароль из SMS."
+    }
+  },
+  "services": {
+    "acknowledge": {
+      "name": "Понял",
+      "description": "Отметить оповещения прочитанными: критичные больше не повторяются.",
+      "fields": {
+        "key": {
+          "name": "Ключ",
+          "description": "Ключ оповещения «ресурс:вид:период». Пусто — все активные."
+        }
+      }
+    },
+    "send_water_reading": {
+      "name": "Вода: передать показание",
+      "description": "Передать показание счётчика воды в кабинет Сувсоз (как кнопка «Отправить» на сайте). Только целые м³, не меньше прошлого.",
+      "fields": {
+        "reading": {
+          "name": "Показание",
+          "description": "Целые кубометры — цифры чёрного цвета."
+        },
+        "force": {
+          "name": "Да, проверил",
+          "description": "Передать, даже если скачок с прошлого показания больше 100 м³."
+        }
+      }
+    }
+  }
+}

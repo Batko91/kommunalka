@@ -1,0 +1,6 @@
+{
+  "name": "Коммуналка",
+  "homeassistant": "2026.12.0",
+  "country": ["UZ"],
+  "render_readme": true
+}

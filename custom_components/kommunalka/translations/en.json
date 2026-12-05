@@ -1,0 +1,488 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Utilities",
+        "description": "What to connect?",
+        "menu_options": {
+          "gas": "Gas (Hududgaz)",
+          "power": "Power (HET.uz)",
+          "water": "Water (Suvsoz)"
+        }
+      },
+      "gas": {
+        "title": "Hududgaz cabinet login",
+        "description": "Sign in to cabinetaskug.hududgaz.uz with the same login and password as on the website («By login» tab). No account yet — register on the website with your phone number (SMS). Forgot the password — «Restore password» in the website's login window. A captcha follows; the password is not stored.",
+        "data": {
+          "phone": "Login (as on the website)",
+          "password": "Password"
+        }
+      },
+      "captcha": {
+        "title": "Captcha code",
+        "description": "Enter the characters from the image:\n\n{captcha}\n\n{error_hint}",
+        "data": {
+          "captcha_result": "Captcha code"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate cabinet",
+        "description": "Token expired. Enter the password again, then the captcha.",
+        "data": {
+          "phone": "Login (as on the website)",
+          "password": "Password"
+        }
+      },
+      "power": {
+        "title": "HET.uz",
+        "description": "Login is the personal consumer number (account, 11–13 digits, in the contract). The password comes by SMS from 2100 (cabinet.het.uz, password form → «Get password by SMS»). Signing in on the website via ONE.ID sends a new password — then update it here with «Reconfigure».",
+        "data": {
+          "login": "Personal number (account)",
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "Power: new password",
+        "description": "Enter the new password from the SMS (sender 2100). The account stays the same.",
+        "data": {
+          "password": "Password"
+        }
+      },
+      "water": {
+        "title": "Water (Suvsoz)",
+        "description": "Water account number as on cabinet.uzsuv.uz. The cabinet then sends an SMS code to the phone linked to the account; if a PIN is set in the cabinet, the PIN is asked instead.{message}",
+        "data": {
+          "account": "Account number"
+        }
+      },
+      "water_code": {
+        "title": "Water: SMS code",
+        "description": "Enter the SMS code. The code is not stored.",
+        "data": {
+          "code": "SMS code"
+        }
+      },
+      "water_pin": {
+        "title": "Water: PIN",
+        "description": "A PIN is set in the cabinet — enter it. The PIN is stored so the integration can sign in again by itself.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "water_reauth": {
+        "title": "Water: sign in again",
+        "description": "The water cabinet no longer accepts the session. Press Submit to get a new SMS code (or the PIN is asked).{message}"
+      }
+    },
+    "error": {
+      "invalid_auth": "Wrong login or password.",
+      "cannot_connect": "Could not reach the cabinet.",
+      "unknown": "Unexpected error occurred.",
+      "invalid_captcha": "Wrong captcha code. Try again.",
+      "acdc": "⚡ «Kommunalka» was made by ACDC.uz — https://acdc.uz. Now enter your real login 🙂",
+      "invalid_code": "Wrong SMS code.",
+      "invalid_pin": "Wrong PIN.",
+      "invalid_account": "Digits only.",
+      "no_phone": "No phone is linked to the account. Link one on cabinet.uzsuv.uz and try again.",
+      "sms_limit": "The cabinet did not send the SMS: {message}"
+    },
+    "abort": {
+      "already_configured": "This account is already configured.",
+      "captcha_unavailable": "The cabinet did not return a captcha. Try later.",
+      "reauth_successful": "Login refreshed.",
+      "reconfigure_successful": "Password updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "menu_options": {
+          "alerts": "Alerts",
+          "polling": "HET.uz polling"
+        }
+      },
+      "polling": {
+        "title": "HET.uz polling",
+        "data": {
+          "scan_interval": "Update interval (seconds)"
+        }
+      },
+      "alerts": {
+        "title": "Alerts (shared by gas and power)",
+        "description": "One set of settings for both entries. Info — HA notification; important — also a phone push with «Got it» and «Open»; critical (debt) — also Alice during allowed hours, repeated daily.",
+        "data": {
+          "notify": "Phone push",
+          "voice": "Alice speakers for critical alerts",
+          "voice_from": "Voice from (hour)",
+          "voice_to": "until (hour)",
+          "kinds": "Enabled alerts",
+          "gas_stale_days": "Gas: data stale after, days",
+          "power_stale_days": "Power: data stale after, days",
+          "runway_days": "Balance runway below, days",
+          "norm_pct": "Gas: warn at share of social norm, %",
+          "norm_soon_days": "Gas: norm ends within, days",
+          "power_steps": "Power: monthly thresholds, kWh (comma-separated)",
+          "flame_entity": "Navien: flame sensor"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "gas_balance": {
+        "name": "Balance"
+      },
+      "gas_last_payment": {
+        "name": "Last payment"
+      },
+      "gas_last_payment_date": {
+        "name": "Last payment date"
+      },
+      "gas_accrued_this_month": {
+        "name": "Accrued this month"
+      },
+      "gas_paid_this_month": {
+        "name": "Paid this month"
+      },
+      "gas_used_gas_this_month": {
+        "name": "Gas used this month"
+      },
+      "gas_meter_reading": {
+        "name": "Meter reading"
+      },
+      "gas_meter_last_check": {
+        "name": "Last reading date"
+      },
+      "gas_osv": {
+        "name": "Statement for selected month"
+      },
+      "gas_forecast_month_gas": {
+        "name": "Forecast gas this month"
+      },
+      "gas_forecast_month_cost": {
+        "name": "Forecast charge this month"
+      },
+      "gas_forecast_year_gas": {
+        "name": "Forecast gas 12 months"
+      },
+      "gas_forecast_year_cost": {
+        "name": "Forecast charges 12 months"
+      },
+      "gas_balance_enough_until": {
+        "name": "Balance lasts until"
+      },
+      "gas_recommended_payment": {
+        "name": "Recommended monthly payment"
+      },
+      "gas_tariff_price": {
+        "name": "Price per m³ now"
+      },
+      "gas_tariff_tier_limit": {
+        "name": "Current tier limit"
+      },
+      "gas_tariff_remaining": {
+        "name": "Left to next tier"
+      },
+      "gas_readings_daily": {
+        "name": "Daily use (7 days)"
+      },
+      "power_balance": {
+        "name": "Balance"
+      },
+      "power_last_crawl_reading": {
+        "name": "Meter reading"
+      },
+      "power_last_crawl_date": {
+        "name": "Meter reading date"
+      },
+      "power_last_payment": {
+        "name": "Last payment"
+      },
+      "power_last_payment_date": {
+        "name": "Last payment date"
+      },
+      "power_current_month_calc_kwh": {
+        "name": "Current month consumption"
+      },
+      "power_current_month_calc_sum": {
+        "name": "Current month cost"
+      },
+      "power_eco_current_month_calc_kwh": {
+        "name": "Current month transferred to grid"
+      },
+      "power_current_tariff_price": {
+        "name": "Current tariff price"
+      },
+      "power_yesterday_consumption": {
+        "name": "Consumption yesterday"
+      },
+      "power_last_month_consumption": {
+        "name": "Consumption last month"
+      },
+      "power_last_month_charge": {
+        "name": "Charge last month"
+      },
+      "power_year_consumption": {
+        "name": "Consumption this year"
+      },
+      "power_year_charge": {
+        "name": "Charge this year"
+      },
+      "power_month_payments": {
+        "name": "Paid this month"
+      },
+      "power_year_payments": {
+        "name": "Paid this year"
+      },
+      "power_history_loaded_to": {
+        "name": "History loaded up to"
+      },
+      "power_month_to_date_year_ago": {
+        "name": "This month a year ago (same dates)"
+      },
+      "power_year_to_date_year_ago": {
+        "name": "Year to date a year ago (same dates)"
+      },
+      "power_forecast_month_energy": {
+        "name": "Month usage forecast"
+      },
+      "power_forecast_month_cost": {
+        "name": "Month charge forecast"
+      },
+      "power_forecast_year_energy": {
+        "name": "12-month usage forecast"
+      },
+      "power_forecast_year_cost": {
+        "name": "12-month charges forecast"
+      },
+      "power_balance_enough_until": {
+        "name": "Balance lasts until"
+      },
+      "power_recommended_payment": {
+        "name": "Recommended payment"
+      },
+      "gas_alerts_active": {
+        "name": "Active alerts"
+      },
+      "power_alerts_active": {
+        "name": "Active alerts"
+      },
+      "gas_login_ok": {
+        "name": "Cabinet login",
+        "state": {
+          "ok": "OK",
+          "login_required": "login required"
+        }
+      },
+      "power_login_ok": {
+        "name": "Cabinet login",
+        "state": {
+          "ok": "OK",
+          "login_required": "login required"
+        }
+      },
+      "gas_penalty_estimate": {
+        "name": "Late fee (estimate)"
+      },
+      "power_penalty_estimate": {
+        "name": "Late fee (estimate)"
+      },
+      "gas_anomaly_last": {
+        "name": "Last anomaly"
+      },
+      "power_anomaly_last": {
+        "name": "Last anomaly"
+      },
+      "gas_reconcile_last": {
+        "name": "Bill reconciliation, difference"
+      },
+      "power_reconcile_last": {
+        "name": "Bill reconciliation, difference"
+      },
+      "gas_weather_temperature": {
+        "name": "Daily mean temperature"
+      },
+      "gas_model_heat_rate": {
+        "name": "Model: m³ per degree-day"
+      },
+      "gas_model_base_load": {
+        "name": "Model: m³ per day without heating"
+      },
+      "gas_model_balance_temp": {
+        "name": "Model: heating below"
+      },
+      "gas_model_error": {
+        "name": "Model: error CV(RMSE)"
+      },
+      "gas_normalized_year": {
+        "name": "Weather-normalized year"
+      },
+      "gas_change_without_weather": {
+        "name": "Change vs last year, weather-adjusted"
+      },
+      "gas_forecast_month_weather": {
+        "name": "Month forecast by weather"
+      },
+      "gas_heating_month": {
+        "name": "Heating this month"
+      },
+      "gas_base_month": {
+        "name": "Water and stove this month"
+      },
+      "gas_heating_share_year": {
+        "name": "Heating share (year)"
+      },
+      "gas_navien_gas_per_hour": {
+        "name": "Navien: m³ per burner hour"
+      },
+      "gas_flame_hours_yesterday": {
+        "name": "Navien: burner hours per day"
+      },
+      "power_baseload": {
+        "name": "Home baseload"
+      },
+      "power_cooling_rate": {
+        "name": "AC: kWh per degree-day"
+      },
+      "water_balance": {
+        "name": "Balance"
+      },
+      "water_tariff_price": {
+        "name": "Price per m³"
+      },
+      "water_month_water": {
+        "name": "This month, m³ billed"
+      },
+      "water_month_charge": {
+        "name": "This month, billed"
+      },
+      "water_last_month_water": {
+        "name": "Last month, m³"
+      },
+      "water_last_month_charge": {
+        "name": "Last month, billed"
+      },
+      "water_year_water": {
+        "name": "Year to date, m³"
+      },
+      "water_year_charge": {
+        "name": "Year to date, billed"
+      },
+      "water_year_payments": {
+        "name": "Year to date, paid"
+      },
+      "water_last_payment": {
+        "name": "Last payment"
+      },
+      "water_last_payment_date": {
+        "name": "Last payment date"
+      },
+      "water_meter_reading": {
+        "name": "Meter reading"
+      },
+      "water_last_reading_date": {
+        "name": "Last reading date"
+      },
+      "water_inspect_until": {
+        "name": "Meter inspection due"
+      },
+      "water_forecast_month_cost": {
+        "name": "Month forecast"
+      },
+      "water_forecast_year_cost": {
+        "name": "12-month forecast"
+      },
+      "water_forecast_year_water": {
+        "name": "12-month forecast, m³"
+      },
+      "water_balance_enough_until": {
+        "name": "Balance lasts until"
+      },
+      "water_recommended_payment": {
+        "name": "Recommended payment"
+      },
+      "water_alerts_active": {
+        "name": "Active alerts"
+      },
+      "water_login_ok": {
+        "name": "Cabinet login",
+        "state": {
+          "ok": "OK",
+          "login_required": "login required"
+        }
+      },
+      "water_penalty_estimate": {
+        "name": "Late fee (estimate)"
+      }
+    },
+    "select": {
+      "gas_osv_year": {
+        "name": "Statement year"
+      },
+      "gas_osv_month": {
+        "name": "Statement month"
+      }
+    },
+    "number": {
+      "water_reading_input": {
+        "name": "Reading to send{meter}"
+      }
+    },
+    "button": {
+      "water_send_reading": {
+        "name": "Send reading"
+      }
+    }
+  },
+  "selector": {
+    "kinds": {
+      "options": {
+        "stale": "Data not updating",
+        "login": "Login required",
+        "norm": "Gas: social norm",
+        "step": "Power: monthly steps",
+        "runway": "Balance running out",
+        "short5": "Balance short for the month",
+        "debt": "Debt (critical, voice)",
+        "report": "Monthly summary",
+        "anomaly": "Unusual usage",
+        "rule": "Meter frozen, missing day, no gas in frost",
+        "reconcile": "Bill does not reconcile",
+        "baseload": "Home baseload grew"
+      }
+    }
+  },
+  "issues": {
+    "login_required": {
+      "title": "Kommunalka: {name} — login required",
+      "description": "The cabinet no longer accepts the login. Settings → Devices & services → Kommunalka → «{name}»: gas — sign in again; power — «Reconfigure» with the new SMS password."
+    }
+  },
+  "services": {
+    "acknowledge": {
+      "name": "Got it",
+      "description": "Mark alerts as read: critical ones stop repeating.",
+      "fields": {
+        "key": {
+          "name": "Key",
+          "description": "Alert key utility:kind:period. Empty — all active."
+        }
+      }
+    },
+    "send_water_reading": {
+      "name": "Water: send reading",
+      "description": "Send the water meter reading to the Suvsoz cabinet. Whole m³ only, not below the last one.",
+      "fields": {
+        "reading": {
+          "name": "Reading",
+          "description": "Whole cubic metres (black digits)."
+        },
+        "force": {
+          "name": "Yes, checked",
+          "description": "Send even if it is more than 100 m³ above the last reading."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,407 @@
+"""Вход в «Коммуналку»: меню «Газ / Свет», затем вход в выбранный кабинет.
+
+Газ: логин + пароль, затем капча картинкой в окне HA; пароль не хранится, при протухшем
+токене — повторный вход (reauth). Свет: номер счёта + пароль (HET.uz перелогинивается сам).
+Вода: номер счёта, затем код из SMS (код не хранится) или PIN, если он задан в кабинете
+(PIN хранится — тогда HA входит заново сам).
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import aiohttp
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.const import CONF_PASSWORD
+from homeassistant.core import callback
+from homeassistant.helpers import selector as sel
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .const import (
+    CONF_UTILITY, DOMAIN, TITLE_GAS, TITLE_POWER, TITLE_WATER, UTILITY_GAS, UTILITY_POWER, UTILITY_WATER,
+)
+from .core import alerts
+from .gas.api import CabinetApi, CabinetApiError, CabinetAuthError, CabinetCaptchaError
+from .gas.const import CONF_ACCOUNT_NUMBER, CONF_CUSTOMERS_ID, CONF_PHONE, CONF_TOKEN, CONF_USERNAME
+from .power.api import HetUzApi, HetUzApiError, HetUzAuthError
+from .power.const import CONF_LOGIN, DEFAULT_SCAN_INTERVAL
+from .water.api import UzsuvApi, WaterApiError, WaterServerError
+from .water.const import ACL_PIN, CONF_ACCOUNT, CONF_PIN, SMS_WAIT_ERRORS
+from .water.const import CONF_TOKEN as CONF_WATER_TOKEN
+
+_LOGGER = logging.getLogger(__name__)
+
+POWER_OPTIONS_SCHEMA = vol.Schema(
+    {vol.Required("scan_interval"): vol.All(vol.Coerce(int), vol.Range(min=300, max=86400))}
+)
+EASTER = {"acdc", "acdc.uz"}  # пасхалка: кто сделал «Коммуналку»
+
+
+def _is_easter(login: str) -> bool:
+    return login.strip().lower() in EASTER
+
+
+class KommunalkaConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Газ: учётные данные → капча → токен. Свет: номер счёта и пароль."""
+
+    VERSION = 1
+
+    def __init__(self) -> None:
+        self._creds: dict[str, Any] = {}
+        self._captcha_token: str | None = None
+        self._captcha_img: str | None = None
+        self._last_error: str = ""
+        self._reauth_entry: ConfigEntry | None = None
+        self._water_account: str = ""
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="user", menu_options=[UTILITY_GAS, UTILITY_POWER, UTILITY_WATER])
+
+    # ---------- газ ----------
+
+    async def async_step_gas(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            login = user_input[CONF_PHONE].strip()
+            if _is_easter(login):
+                errors["base"] = "acdc"
+            else:
+                self._creds = {CONF_PHONE: login, CONF_USERNAME: login, CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                return await self.async_step_captcha()
+        schema = vol.Schema({vol.Required(CONF_PHONE): str, vol.Required(CONF_PASSWORD): str})
+        return self.async_show_form(step_id="gas", data_schema=schema, errors=errors)
+
+    async def async_step_captcha(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        session = async_get_clientsession(self.hass)
+        api = CabinetApi(session)
+        errors: dict[str, str] = {}
+
+        if user_input is not None and self._captcha_token:
+            try:
+                # вход в режиме "логин": логин идёт в username, phone пустой
+                token = await api.login(
+                    username=self._creds[CONF_PHONE],
+                    phone="",
+                    password=self._creds[CONF_PASSWORD],
+                    captcha_token=self._captcha_token,
+                    captcha_result=user_input["captcha_result"].strip(),
+                )
+            except CabinetAuthError as err:
+                _LOGGER.warning("Газ: вход отклонён: %s", err)
+                self._last_error = str(err)
+                low = str(err).lower()
+                is_captcha = any(w in low for w in ("aptcha", "kapcha", "kaptcha", "капч"))
+                errors["base"] = "invalid_captcha" if is_captcha else "invalid_auth"
+            except CabinetApiError as err:
+                _LOGGER.error("Газ: ошибка входа: %s", err)
+                self._last_error = str(err)
+                errors["base"] = "cannot_connect"
+            else:
+                return await self._finish_gas(api, token)
+
+        try:
+            captcha = await api.get_captcha()
+        except CabinetCaptchaError as err:
+            _LOGGER.error("Газ: капча недоступна: %s", err)
+            return self.async_abort(reason="captcha_unavailable")
+        self._captcha_token = captcha["token"]
+        self._captcha_img = captcha["image"]
+
+        return self.async_show_form(
+            step_id="captcha",
+            data_schema=vol.Schema({vol.Required("captcha_result"): str}),
+            errors=errors,
+            description_placeholders={
+                "captcha": f"![captcha](data:image/png;base64,{self._captcha_img})",
+                "error_hint": self._last_error or "",
+            },
+        )
+
+    async def _finish_gas(self, api: CabinetApi, token: str) -> ConfigFlowResult:
+        """Получить лицевой счёт и создать/обновить запись."""
+        account_number = ""
+        customers_id: Any = None
+        try:
+            customers = await api.get_customers()
+            if customers:
+                first = customers[0]
+                customers_id = first.get("id")
+                # номер лицевого счёта в whale — поле code
+                account_number = str(
+                    first.get("code") or first.get("account_number") or first.get("personal_account") or ""
+                )
+        except CabinetApiError as err:
+            _LOGGER.warning("Газ: не удалось получить список счетов: %s", err)
+
+        data = {
+            CONF_UTILITY: UTILITY_GAS,
+            CONF_PHONE: self._creds[CONF_PHONE],
+            CONF_USERNAME: self._creds.get(CONF_USERNAME, ""),
+            CONF_TOKEN: api.token or token,  # сервер мог уже продлить сессию новым токеном
+            CONF_CUSTOMERS_ID: customers_id,
+            CONF_ACCOUNT_NUMBER: account_number,
+        }
+
+        if self._reauth_entry is not None:
+            # перезагрузка запланирована, окно закрывается сразу (не ждём загрузку истории)
+            return self.async_update_reload_and_abort(self._reauth_entry, data=data, reason="reauth_successful")
+
+        await self.async_set_unique_id(f"gas_{customers_id or self._creds[CONF_PHONE]}")
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(title=TITLE_GAS, data=data)
+
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
+        """Протух токен газа: заново пароль и капча. Воды — новый код из SMS (или PIN)."""
+        self._reauth_entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        if self._reauth_entry and self._reauth_entry.data.get(CONF_UTILITY) == UTILITY_WATER:
+            self._water_account = self._reauth_entry.data.get(CONF_ACCOUNT, "")
+            return await self.async_step_water_reauth()
+        if self._reauth_entry:
+            self._creds = {
+                CONF_PHONE: self._reauth_entry.data.get(CONF_PHONE, ""),
+                CONF_USERNAME: self._reauth_entry.data.get(CONF_USERNAME, ""),
+                CONF_PASSWORD: "",
+            }
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            login = user_input[CONF_PHONE].strip()
+            self._creds[CONF_PHONE] = login
+            self._creds[CONF_USERNAME] = login
+            self._creds[CONF_PASSWORD] = user_input[CONF_PASSWORD]
+            return await self.async_step_captcha()
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PHONE, default=self._creds.get(CONF_PHONE, "")): str,
+                vol.Required(CONF_PASSWORD): str,
+            }
+        )
+        return self.async_show_form(step_id="reauth_confirm", data_schema=schema)
+
+    # ---------- свет ----------
+
+    async def async_step_power(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            login = user_input[CONF_LOGIN].strip()
+            password = user_input[CONF_PASSWORD]
+            if _is_easter(login):
+                errors["base"] = "acdc"
+                schema = vol.Schema({vol.Required(CONF_LOGIN): str, vol.Required(CONF_PASSWORD): str})
+                return self.async_show_form(step_id="power", data_schema=schema, errors=errors)
+            await self.async_set_unique_id(f"power_{login}")
+            self._abort_if_unique_id_configured()
+            api = HetUzApi(login=login, password=password, session=async_get_clientsession(self.hass))
+            try:
+                await api.authenticate(force=True)
+                await api.get_consumer_state()
+            except HetUzAuthError:
+                errors["base"] = "invalid_auth"
+            except (HetUzApiError, aiohttp.ClientError):
+                errors["base"] = "cannot_connect"
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Свет: неожиданная ошибка входа")
+                errors["base"] = "unknown"
+            else:
+                return self.async_create_entry(
+                    title=TITLE_POWER,
+                    data={CONF_UTILITY: UTILITY_POWER, CONF_LOGIN: login, CONF_PASSWORD: password},
+                )
+        schema = vol.Schema({vol.Required(CONF_LOGIN): str, vol.Required(CONF_PASSWORD): str})
+        return self.async_show_form(step_id="power", data_schema=schema, errors=errors)
+
+    # ---------- вода ----------
+
+    async def async_step_water(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        placeholders = {"message": ""}
+        if user_input is not None:
+            account = "".join(ch for ch in user_input[CONF_ACCOUNT] if not ch.isspace())
+            if _is_easter(account):
+                errors["base"] = "acdc"
+            elif not account.isdigit():
+                errors["base"] = "invalid_account"
+            else:
+                await self.async_set_unique_id(f"water_{account}")
+                self._abort_if_unique_id_configured()
+                self._water_account = account
+                result = await self._water_start(errors, placeholders)
+                if result is not None:
+                    return result
+        schema = vol.Schema({vol.Required(CONF_ACCOUNT): str})
+        return self.async_show_form(step_id="water", data_schema=schema, errors=errors,
+                                    description_placeholders=placeholders)
+
+    async def async_step_water_reauth(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Повторный вход воды: SMS уходит только по кнопке (окно могло открыться само, без владельца)."""
+        errors: dict[str, str] = {}
+        placeholders = {"message": ""}
+        if user_input is not None:
+            result = await self._water_start(errors, placeholders)
+            if result is not None:
+                return result
+        return self.async_show_form(step_id="water_reauth", data_schema=vol.Schema({}), errors=errors,
+                                    description_placeholders=placeholders)
+
+    async def _water_start(self, errors: dict[str, str], placeholders: dict[str, str]) -> ConfigFlowResult | None:
+        """Как сайт: опознание счёта → PIN (если задан) или SMS с кодом."""
+        api = UzsuvApi(async_get_clientsession(self.hass))
+        try:
+            acl = await api.identify(self._water_account)
+            if acl == ACL_PIN:
+                return await self.async_step_water_pin()
+            await api.send_sms(self._water_account)
+        except WaterServerError as err:
+            if err.code in SMS_WAIT_ERRORS:
+                errors["base"] = "sms_limit"
+                placeholders["message"] = str(err)
+            else:
+                errors["base"] = "no_phone"
+        except WaterApiError:
+            errors["base"] = "cannot_connect"
+        else:
+            return await self.async_step_water_code()
+        return None
+
+    async def async_step_water_code(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            api = UzsuvApi(async_get_clientsession(self.hass))
+            try:
+                await api.login_code(self._water_account, user_input["code"].strip())
+                return await self._finish_water(api, pin=None)
+            except WaterServerError:
+                errors["base"] = "invalid_code"
+            except WaterApiError:
+                errors["base"] = "cannot_connect"
+        return self.async_show_form(step_id="water_code", data_schema=vol.Schema({vol.Required("code"): str}),
+                                    errors=errors)
+
+    async def async_step_water_pin(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            api = UzsuvApi(async_get_clientsession(self.hass))
+            pin = user_input[CONF_PIN].strip()
+            try:
+                await api.login_pin(self._water_account, pin)
+                return await self._finish_water(api, pin=pin)
+            except WaterServerError:
+                errors["base"] = "invalid_pin"
+            except WaterApiError:
+                errors["base"] = "cannot_connect"
+        return self.async_show_form(step_id="water_pin", data_schema=vol.Schema({vol.Required(CONF_PIN): str}),
+                                    errors=errors)
+
+    async def _finish_water(self, api: UzsuvApi, pin: str | None) -> ConfigFlowResult:
+        await api.profile()  # пропуск действительно пускает к данным (иначе — ошибка выше)
+        data: dict[str, Any] = {CONF_UTILITY: UTILITY_WATER, CONF_ACCOUNT: self._water_account,
+                                CONF_WATER_TOKEN: api.token}
+        if pin:
+            data[CONF_PIN] = pin
+        if self._reauth_entry is not None:
+            return self.async_update_reload_and_abort(self._reauth_entry, data=data, reason="reauth_successful")
+        return self.async_create_entry(title=TITLE_WATER, data=data)
+
+    # ---------- перенастройка: свет — новый пароль, газ и вода — повторный вход ----------
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        entry = self._get_reconfigure_entry()
+        if entry.data.get(CONF_UTILITY) == UTILITY_WATER:
+            self._reauth_entry = entry
+            self._water_account = entry.data.get(CONF_ACCOUNT, "")
+            return await self.async_step_water_reauth()
+        if entry.data.get(CONF_UTILITY) == UTILITY_GAS:
+            self._reauth_entry = entry
+            self._creds = {CONF_PHONE: entry.data.get(CONF_PHONE, ""), CONF_USERNAME: entry.data.get(CONF_USERNAME, ""),
+                           CONF_PASSWORD: ""}
+            return await self.async_step_reauth_confirm()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            api = HetUzApi(login=entry.data[CONF_LOGIN], password=user_input[CONF_PASSWORD],
+                           session=async_get_clientsession(self.hass))
+            try:
+                await api.authenticate(force=True)
+                await api.get_consumer_state()
+            except HetUzAuthError:
+                errors["base"] = "invalid_auth"
+            except (HetUzApiError, aiohttp.ClientError):
+                errors["base"] = "cannot_connect"
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Свет: неожиданная ошибка при смене пароля")
+                errors["base"] = "unknown"
+            else:
+                return self.async_update_reload_and_abort(entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]})
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}), errors=errors
+        )
+
+    # ---------- опции: оповещения (у обеих записей, общие) + опрос света ----------
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return KommunalkaOptionsFlow()
+
+
+class KommunalkaOptionsFlow(OptionsFlow):
+    """Оповещения — одни на обе записи (сохраняются в каждую); у света ещё интервал опроса."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if self.config_entry.data.get(CONF_UTILITY) == UTILITY_POWER:
+            return self.async_show_menu(step_id="init", menu_options=["alerts", "polling"])
+        return await self.async_step_alerts()
+
+    async def async_step_polling(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data={**self.config_entry.options, **user_input})
+        current = self.config_entry.options.get("scan_interval", int(DEFAULT_SCAN_INTERVAL.total_seconds()))
+        return self.async_show_form(
+            step_id="polling",
+            data_schema=self.add_suggested_values_to_schema(POWER_OPTIONS_SCHEMA, {"scan_interval": current}),
+        )
+
+    async def async_step_alerts(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        from .hub import OPTIONS_KEY, get_hub
+
+        hub = get_hub(self.hass)
+        current = hub.settings if hub else dict(alerts.DEFAULTS)
+        if user_input is not None:
+            values = {**user_input}
+            for key in ("voice_from", "voice_to", "gas_stale_days", "power_stale_days", "runway_days",
+                        "norm_pct", "norm_soon_days"):
+                if key in values:
+                    values[key] = int(values[key])
+            values.setdefault("flame_entity", "")
+            for other in self.hass.config_entries.async_entries(DOMAIN):
+                if other.entry_id != self.config_entry.entry_id:
+                    self.hass.config_entries.async_update_entry(other, options={**other.options, OPTIONS_KEY: values})
+            return self.async_create_entry(data={**self.config_entry.options, OPTIONS_KEY: values})
+
+        services = set(self.hass.services.async_services().get("notify", {}))
+        services -= {"notify", "persistent_notification", "send_message"}
+        services |= set(current.get("notify") or [])
+
+        def num(lo: int, hi: int) -> sel.NumberSelector:
+            return sel.NumberSelector(sel.NumberSelectorConfig(min=lo, max=hi, step=1, mode=sel.NumberSelectorMode.BOX))
+
+        schema = vol.Schema({
+            vol.Optional("notify"): sel.SelectSelector(sel.SelectSelectorConfig(
+                options=sorted(services), multiple=True, mode=sel.SelectSelectorMode.LIST)),
+            vol.Optional("voice"): sel.EntitySelector(sel.EntitySelectorConfig(domain="media_player", multiple=True)),
+            vol.Required("voice_from"): num(0, 23),
+            vol.Required("voice_to"): num(1, 24),
+            vol.Required("kinds"): sel.SelectSelector(sel.SelectSelectorConfig(
+                options=list(alerts.KINDS), multiple=True, mode=sel.SelectSelectorMode.LIST, translation_key="kinds")),
+            vol.Required("gas_stale_days"): num(1, 60),
+            vol.Required("power_stale_days"): num(1, 30),
+            vol.Required("runway_days"): num(1, 90),
+            vol.Required("norm_pct"): num(50, 100),
+            vol.Required("norm_soon_days"): num(1, 20),
+            vol.Required("power_steps"): sel.TextSelector(),
+            vol.Optional("flame_entity"): sel.EntitySelector(sel.EntitySelectorConfig(domain="binary_sensor")),
+        })
+        suggested = {k: v for k, v in current.items() if v not in (None, "")}
+        return self.async_show_form(step_id="alerts", data_schema=self.add_suggested_values_to_schema(schema, suggested))

@@ -1,0 +1,24 @@
+acknowledge:
+  fields:
+    key:
+      required: false
+      example: "gas:debt:2026-12"
+      selector:
+        text:
+send_water_reading:
+  fields:
+    reading:
+      required: true
+      example: 125
+      selector:
+        number:
+          min: 0
+          max: 9999999
+          step: 1
+          mode: box
+          unit_of_measurement: "m³"
+    force:
+      required: false
+      default: false
+      selector:
+        boolean:

@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Коммуналка — газ, свет и вода для Home Assistant">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="0.55" stop-color="#13294b"/>
+      <stop offset="1" stop-color="#0b3b4a"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.82" cy="0.5" r="0.45">
+      <stop offset="0" stop-color="#38bdf8" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#f97316"/>
+      <stop offset="1" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#eab308"/>
+      <stop offset="1" stop-color="#fde047"/>
+    </linearGradient>
+    <linearGradient id="drop" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#0284c7"/>
+      <stop offset="1" stop-color="#67e8f9"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="320" rx="24" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="24" fill="url(#glow)"/>
+
+  <!-- тонкая «сетка» графика расхода -->
+  <g stroke="#ffffff" stroke-opacity="0.06" stroke-width="1">
+    <line x1="64" y1="296" x2="1136" y2="296"/>
+    <line x1="64" y1="262" x2="1136" y2="262"/>
+  </g>
+  <polyline fill="none" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
+            points="64,250 150,264 236,286 322,296 408,300 494,298 580,288 666,264 752,240 838,226 924,234 1010,256 1136,278"/>
+
+  <text x="72" y="128" fill="#f8fafc" font-family="Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+        font-size="76" font-weight="700" letter-spacing="-1">Коммуналка</text>
+  <text x="76" y="178" fill="#cbd5e1" font-family="Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+        font-size="28">газ · свет · вода для Home Assistant</text>
+  <text x="76" y="222" fill="#94a3b8" font-family="Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+        font-size="20">баланс · тарифы по ступеням · прогноз по погоде · оповещения</text>
+
+  <!-- газ -->
+  <g transform="translate(780,150)">
+    <circle r="62" fill="#ffffff" fill-opacity="0.06" stroke="#f97316" stroke-opacity="0.55" stroke-width="2"/>
+    <path d="M0,-38 C18,-16 26,2 18,22 C12,36 -12,36 -18,22 C-26,4 -12,-8 -6,-18 C-4,-6 2,0 8,2 C10,-12 6,-26 0,-38 Z" fill="url(#flame)"/>
+    <path d="M0,4 C8,12 10,20 6,27 C3,32 -3,32 -6,27 C-9,20 -4,13 0,4 Z" fill="#fff7ed" fill-opacity="0.85"/>
+  </g>
+  <!-- свет -->
+  <g transform="translate(940,150)">
+    <circle r="62" fill="#ffffff" fill-opacity="0.06" stroke="#eab308" stroke-opacity="0.55" stroke-width="2"/>
+    <polygon points="8,-40 -22,6 -2,6 -10,40 22,-8 2,-8" fill="url(#bolt)"/>
+  </g>
+  <!-- вода -->
+  <g transform="translate(1100,150)">
+    <circle r="62" fill="#ffffff" fill-opacity="0.06" stroke="#0ea5e9" stroke-opacity="0.55" stroke-width="2"/>
+    <path d="M0,-40 C14,-18 26,-2 26,14 A26,26 0 0 1 -26,14 C-26,-2 -14,-18 0,-40 Z" fill="url(#drop)"/>
+    <path d="M-12,10 A13,13 0 0 0 0,26" fill="none" stroke="#ecfeff" stroke-opacity="0.8" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

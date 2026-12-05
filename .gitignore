@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.secrets/
+*.token
+stage/
+ha_token
+kommunalka_ui.json
+*.tgz
