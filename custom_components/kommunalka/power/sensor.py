@@ -17,11 +17,20 @@ from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from ..entity import device_info, prefixed
 from .const import DOMAIN, PAYMENTS_IN_ATTRIBUTES, UNIT_CURRENCY
 from .coordinator import HetUzDataUpdateCoordinator, HetUzHistoryCoordinator
-from .history import TIYIN_PER_SUM, WH_PER_KWH, month_tiers, tier_price
+from .history import (
+    TIYIN_PER_SUM,
+    WH_PER_KWH,
+    export_totals,
+    month_start,
+    month_tiers,
+    parse_date,
+    tier_price,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -291,6 +300,47 @@ def _fc_enough_until(history: dict[str, Any], _state: dict[str, Any]) -> date | 
     return date.fromisoformat(v) if v else None
 
 
+def _export(history: dict[str, Any]) -> dict[str, Any]:
+    exp = history.get("export")
+    return exp if isinstance(exp, dict) else {}
+
+
+def _export_totals(history: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    """Отдано в сеть: прошлый месяц и с начала года (закрытые месяцы + текущий из кабинета)."""
+    period = state.get("currentPeriod")
+    current = month_start(parse_date(period)) if period else dt_util.now().date().replace(day=1)
+    raw = state.get("ecoCurrentMonthCalcKwh")
+    return export_totals(_export(history).get("months") or [], current, None if raw is None else raw / WH_PER_KWH)
+
+
+def _export_yesterday(history: dict[str, Any], _state: dict[str, Any]) -> float | None:
+    day = _export(history).get("yesterday")
+    return None if day is None else round(day.kwh, 3)
+
+
+def _export_yesterday_attrs(history: dict[str, Any], _state: dict[str, Any]) -> dict[str, Any]:
+    day = _export(history).get("yesterday")
+    return {} if day is None else {"date": day.day.isoformat()}
+
+
+def _export_last_month(history: dict[str, Any], state: dict[str, Any]) -> float | None:
+    return (_export_totals(history, state)["last_month"] or {}).get("kwh")
+
+
+def _export_last_month_attrs(history: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    return {"month": (_export_totals(history, state)["last_month"] or {}).get("month")}
+
+
+def _export_year(history: dict[str, Any], state: dict[str, Any]) -> float | None:
+    if not _export(history):
+        return None
+    return _export_totals(history, state)["year"]
+
+
+def _export_year_attrs(history: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    return {"months": _export_totals(history, state)["year_months"]}
+
+
 HISTORY_SENSOR_TYPES: tuple[HetUzHistorySensorEntityDescription, ...] = (
     HetUzHistorySensorEntityDescription(
         key="current_tariff_price",
@@ -429,6 +479,37 @@ HISTORY_SENSOR_TYPES: tuple[HetUzHistorySensorEntityDescription, ...] = (
     ),
 )
 
+# Только у счетов с отдачей в сеть (солнечные панели): у остальных эти сенсоры не создаются.
+EXPORT_SENSOR_TYPES: tuple[HetUzHistorySensorEntityDescription, ...] = (
+    HetUzHistorySensorEntityDescription(
+        key="export_yesterday",
+        translation_key="export_yesterday",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        icon="mdi:solar-power",
+        value_fn=_export_yesterday,
+        attrs_fn=_export_yesterday_attrs,
+    ),
+    HetUzHistorySensorEntityDescription(
+        key="export_last_month",
+        translation_key="export_last_month",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        icon="mdi:solar-power",
+        value_fn=_export_last_month,
+        attrs_fn=_export_last_month_attrs,
+    ),
+    HetUzHistorySensorEntityDescription(
+        key="export_year",
+        translation_key="export_year",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        icon="mdi:solar-power",
+        value_fn=_export_year,
+        attrs_fn=_export_year_attrs,
+    ),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -448,6 +529,12 @@ async def async_setup_entry(
             HetUzHistorySensor(history, coordinator, prefixed(description, "power"), entry)
             for description in HISTORY_SENSOR_TYPES
         )
+        history.export_entities = history.has_export
+        if history.has_export:
+            entities.extend(
+                HetUzHistorySensor(history, coordinator, prefixed(description, "power"), entry)
+                for description in EXPORT_SENSOR_TYPES
+            )
     async_add_entities(entities)
 
 

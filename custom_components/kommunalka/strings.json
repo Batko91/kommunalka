@@ -211,6 +211,15 @@
       "power_eco_current_month_calc_kwh": {
         "name": "Current month transferred to grid"
       },
+      "power_export_yesterday": {
+        "name": "Transferred to grid yesterday"
+      },
+      "power_export_last_month": {
+        "name": "Transferred to grid last month"
+      },
+      "power_export_year": {
+        "name": "Transferred to grid this year"
+      },
       "power_current_tariff_price": {
         "name": "Current tariff price"
       },

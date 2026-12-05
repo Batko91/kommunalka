@@ -59,6 +59,11 @@ def E(utility: str, key: str) -> str:  # noqa: N802 — коротко, испо
     return REG[uid]
 
 
+def exists(utility: str, key: str) -> bool:
+    """Есть ли сущность (например, сенсоры отдачи в сеть — только у счетов с солнечными панелями)."""
+    return utility in ENTRIES and f"{ENTRIES[utility]}_{key}" in REG
+
+
 def S(utility: str, series: str) -> str:  # noqa: N802
     return f"{DOMAIN}:{ENTRIES[utility].lower()}_{series}"
 
@@ -375,6 +380,43 @@ def power_compare_card() -> str:
     )
 
 
+def power_export_months_card() -> str:
+    """Таблица «взято / передано в сеть» по месяцам этого года — как график отдачи на сайте HET.uz."""
+    ey = E("power", "export_year")
+    return (
+        MACROS
+        + "{%- set ms = state_attr('" + ey + "', 'months') or [] -%}"
+        "{%- if ms %}\n"
+        "| Месяц | Взято из сети, кВт·ч | Передано в сеть, кВт·ч |\n"
+        "|:--|--:|--:|\n"
+        "{%- for m in ms %}\n"
+        "| {{ m.month[5:7] ~ '.' ~ m.month[0:4] }} | {{ n(m.taken_kwh) }} | {{ n(m.exported_kwh) }} |\n"
+        "{%- endfor %}\n"
+        "{%- else %}\nВ этом году закрытых месяцев с отдачей ещё нет.\n{%- endif %}"
+    )
+
+
+def power_export_cards() -> list[dict]:
+    """Солнечные панели: только если у счёта есть отдача в сеть (иначе сенсоров нет и карточек тоже)."""
+    if not exists("power", "export_year"):
+        return []
+    now = {
+        "type": "entities",
+        "title": "Солнечные панели — передано в сеть",
+        "entities": [
+            {"entity": E("power", "eco_current_month_calc_kwh"), "name": "Этот месяц"},
+            {"entity": E("power", "export_yesterday"), "name": "Вчера"},
+            {"entity": E("power", "export_last_month"), "name": "Прошлый месяц"},
+            {"entity": E("power", "export_year"), "name": "С начала года"},
+        ],
+    }
+    return [
+        now,
+        md(power_export_months_card(), "Взято и передано по месяцам"),
+        month_graph("Передано в сеть по дням за 60 дней, кВт·ч", S("power", "energy_export"), 60, "day"),
+    ]
+
+
 def power_view() -> dict:
     now = {
         "type": "entities",
@@ -407,7 +449,7 @@ def power_view() -> dict:
             month_graph("По месяцам, кВт·ч (по счетам)", S("power", "billed_energy")),
             month_graph("По месяцам, начислено, сум", S("power", "energy_cost")),
             month_graph("По месяцам, оплачено, сум", S("power", "payments"), 4600),
-        ],
+        ] + power_export_cards(),
     }
 
 

@@ -17,7 +17,8 @@ PLAT = {"sensor": "сенсор", "select": "выбор", "number": "число"
 out = ["# Сущности «Коммуналки»", "",
        "Полный список сущностей по записям. Таблица собрана `tools/entities_doc.py` из `translations/ru.json` и `en.json` — названия те же, что в Home Assistant.",
        "", "**Источник:** «кабинет» — данные приходят из личного кабинета; «хаб» — считает сама интеграция (погода, модели, оповещения, сверка). "
-       "Сенсоры хаба есть у каждой записи, но часть из них — только у газа или только у света.", ""]
+       "Сенсоры хаба есть у каждой записи, но часть из них — только у газа или только у света. "
+       "Сенсоры света `export_*` создаются, только если у счёта есть отдача в сеть (солнечные панели).", ""]
 counts = {}
 for u in ("gas", "power", "water"):
     rows = []
@@ -27,6 +28,8 @@ for u in ("gas", "power", "water"):
                 continue
             short = key[len(u) + 1:]
             src = "хаб" if plat == "sensor" and short in hub else "кабинет"
+            if u == "power" and short.startswith("export_"):
+                src += ", только с солнечными панелями"
             name = val.get("name", "").replace("{meter}", "")
             name_en = en.get(plat, {}).get(key, {}).get("name", "").replace("{meter}", "")
             rows.append(f"| `{short}` | {PLAT[plat]} | {name} | {name_en} | {src} |")

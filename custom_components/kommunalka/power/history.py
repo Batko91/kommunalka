@@ -97,15 +97,15 @@ def tiered_cost(before: float, kwh: float, tiers: list[Tier]) -> float:
     return cost
 
 
-def daily_consumption(readings: Iterable[dict[str, Any]]) -> list[Day]:
-    """Daily kWh from reading-histories (one reading per date, value at the start of that date).
+def _daily(readings: Iterable[dict[str, Any]], field: str) -> list[Day]:
+    """Daily kWh from one cumulative register of reading-histories (Wh, value at the start of the date).
 
     A gap of several days is spread evenly over them. A meter change or a falling
-    reading gives 0 for that span, because the real consumption is unknown.
+    reading gives 0 for that span, because the real amount is unknown.
     """
     by_date: dict[date, dict[str, Any]] = {}
     for reading in readings:
-        if reading.get("readingAPlus") is None or not reading.get("readingDate"):
+        if reading.get(field) is None or not reading.get("readingDate"):
             continue
         day = parse_date(reading["readingDate"])
         kept = by_date.get(day)
@@ -116,11 +116,66 @@ def daily_consumption(readings: Iterable[dict[str, Any]]) -> list[Day]:
     for first, second in zip(dates, dates[1:]):
         older, newer = by_date[first], by_date[second]
         span = (second - first).days
-        delta = (newer["readingAPlus"] - older["readingAPlus"]) / WH_PER_KWH
+        delta = (newer[field] - older[field]) / WH_PER_KWH
         if older.get("meterSerialNumber") != newer.get("meterSerialNumber") or delta < 0:
             delta = 0.0
         days.extend(Day(first + timedelta(days=offset), delta / span) for offset in range(span))
     return days
+
+
+def daily_consumption(readings: Iterable[dict[str, Any]]) -> list[Day]:
+    """Daily kWh taken from the grid (register A+, readingAPlus)."""
+    return _daily(readings, "readingAPlus")
+
+
+def daily_export(readings: Iterable[dict[str, Any]]) -> list[Day]:
+    """Daily kWh given to the grid by solar panels (register A−, readingAMinus).
+
+    Only two-way meters have it; rows without A− (a one-way meter) are skipped.
+    """
+    return _daily(readings, "readingAMinus")
+
+
+def has_export(readings: Iterable[dict[str, Any]]) -> bool:
+    """The account gives energy to the grid: a reading has the A− register or the hasMinus flag."""
+    return any(r.get("hasMinus") is True or r.get("readingAMinus") is not None for r in readings)
+
+
+def export_months(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Months from eco-monthly-consumption as {'month', 'taken_kwh', 'exported_kwh'}, oldest first.
+
+    Unlike the other endpoints, these values are already kWh (the site shows them without dividing).
+    """
+    by_month: dict[str, dict[str, Any]] = {}
+    for item in rows:
+        if not item.get("period"):
+            continue
+        month = item["period"][:7]
+        by_month[month] = {"month": month, "taken_kwh": item.get("kwh"), "exported_kwh": item.get("ecoKwh")}
+    return [by_month[month] for month in sorted(by_month)]
+
+
+def export_totals(
+    months: list[dict[str, Any]], current: date, open_kwh: float | None
+) -> dict[str, Any]:
+    """Given to the grid: last closed month and this year (closed months + the open month).
+
+    `current` is the start of the open billing month, `open_kwh` the cabinet's running figure
+    for it (ecoCurrentMonthCalcKwh); it is not added when that month is already in the list.
+    """
+    this = current.strftime("%Y-%m")
+    prev = (current.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    by_month = {m["month"]: m for m in months}
+    last = by_month.get(prev)
+    year_months = [m for m in months if m["month"].startswith(f"{current.year}-")]
+    total = sum(m["exported_kwh"] or 0 for m in year_months)
+    if this not in by_month and open_kwh is not None:
+        total += open_kwh
+    return {
+        "last_month": None if last is None else {"month": prev, "kwh": last["exported_kwh"]},
+        "year": round(total, 3),
+        "year_months": year_months,
+    }
 
 
 def price_days(

@@ -21,7 +21,7 @@ def keys(path: Path, prefix: str) -> set[str]:
 sensors = (keys(PKG / "gas" / "sensor.py", "gas") | keys(PKG / "power" / "sensor.py", "power")
            | keys(PKG / "water" / "sensor.py", "water"))
 selects = set(ATTR.findall((PKG / "gas" / "select.py").read_text(encoding="utf-8")))
-check("сенсоров найдено (19 газ + 25 свет + 19 вода)", len(sensors), 63)
+check("сенсоров найдено (19 газ + 28 свет, из них 3 отдачи в сеть, + 19 вода)", len(sensors), 66)
 HUB = re.compile(r'HubSensor\(key="([a-z0-9_]+)"(?:, utilities=\("(gas|power)",\))?')
 hub = set()
 for key, only in HUB.findall((PKG / "hub_sensor.py").read_text(encoding="utf-8")):

@@ -135,6 +135,8 @@ FULL = {
                                                       {"from_kwh": 0.0, "to_kwh": 200.0, "price": 600.0},
                                                       {"from_kwh": 200.0, "to_kwh": None, "price": 800.0}]}),
     "sensor.power_history_loaded_to": ("2026-12-04", {"years": years, "first_month": "2021-01"}),
+    "sensor.power_export_year": ("317.5", {"months": [{"month": "2026-10", "taken_kwh": 500, "exported_kwh": 210},
+                                                      {"month": "2026-11", "taken_kwh": 600, "exported_kwh": None}]}),
     "sensor.power_year_payments": ("1000000", {"last_payments": [
         {"date": "2026-11-02", "amount": 500000.0, "source": "Click"}]}),
     "sensor.power_month_to_date_year_ago": ("70", {"from": "2026-12-01", "to": "2026-12-04", "prev_from": "2025-12-01",

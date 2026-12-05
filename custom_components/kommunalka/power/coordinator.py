@@ -46,7 +46,10 @@ from .history import (
     WH_PER_KWH,
     compare_with_last_year,
     daily_consumption,
+    daily_export,
     daily_payments,
+    export_months,
+    has_export,
     month_bills,
     month_start,
     month_tiers,
@@ -145,6 +148,12 @@ class HetUzHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.cost_statistic_id = f"{DOMAIN}:{prefix}_energy_cost"
         self.billed_statistic_id = f"{DOMAIN}:{prefix}_billed_energy"
         self.payments_statistic_id = f"{DOMAIN}:{prefix}_payments"
+        self.export_statistic_id = f"{DOMAIN}:{prefix}_energy_export"
+        # Отдача в сеть (солнечные панели): признак липкий — однажды увиденный, остаётся.
+        # export_entities — созданы ли сенсоры отдачи (ставит sensor.py); False + отдача → перезагрузка записи.
+        self.has_export = False
+        self.export_entities: bool | None = None
+        self._export_months: list[dict[str, Any]] = []
         self._statistics_key: tuple[Any, ...] | None = None
         self._statistics_lock = asyncio.Lock()
         self._full: dict[str, Any] | None = None
@@ -171,6 +180,7 @@ class HetUzHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         months.sort(key=lambda month: month["period"])
         days = price_days(daily_consumption(recent), months)
+        export = await self._export(today, recent)
         self.reading_dates |= {parse_date(r["readingDate"]) for r in recent if r.get("readingDate")}
         latest_reading = max((r.get("readingDate") or "" for r in recent), default="")
         latest_payment = max((p.get("createdAt") or p.get("paymentDate") or "" for p in payments), default="")
@@ -196,7 +206,32 @@ class HetUzHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "full": self._full,
             "_days": days,
             "forecast": self._forecast(today, days, months),
+            "export": export,
         }
+
+    async def _export(self, today: date, recent: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Отдача в сеть (солнечные панели): вчера — по показанию A−, по месяцам — со страницы кабинета.
+
+        Только у счетов с отдачей; у остальных — None и ни одного лишнего запроса. Ошибка страницы
+        по месяцам не ломает остальные сенсоры света: остаются прежние месяцы.
+        """
+        if not self.has_export and has_export(recent):
+            self.has_export = True
+            if self.export_entities is False:
+                # сенсоров отдачи нет (панели появились после настройки) — создать их перезагрузкой записи
+                _LOGGER.info("Свет: у счёта появилась отдача в сеть — запись перезагружается")
+                self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+        if not self.has_export:
+            return None
+        try:
+            rows = await self.api.get_eco_monthly(today.year)
+            if today.month == 1:
+                rows = await self.api.get_eco_monthly(today.year - 1) + rows
+            self._export_months = export_months(rows)
+        except (HetUzApiError, HetUzAuthError, TimeoutError) as err:
+            _LOGGER.warning("Свет: отдача в сеть по месяцам не обновлена: %s", err)
+        days = daily_export(recent)
+        return {"yesterday": days[-1] if days else None, "months": self._export_months}
 
     def _forecast(
         self, today: date, days: list[Any], fallback_months: list[dict[str, Any]]
@@ -323,6 +358,7 @@ class HetUzHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
 
             priced = price_days(days, months)
+            exported = daily_export(readings) if self.has_export or has_export(readings) else []
             self.days_all = [(d.day, d.kwh) for d in priced]
             self.reading_dates = {parse_date(r["readingDate"]) for r in readings if r.get("readingDate")}
             bills = month_bills(months, self._open_month())
@@ -358,6 +394,14 @@ class HetUzHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     list(paid.items()),
                     2,
                 )
+                if exported:
+                    await self._import(
+                        self.export_statistic_id,
+                        "Свет: отдано в сеть",
+                        True,
+                        [(d.day, d.kwh) for d in exported],
+                        3,
+                    )
             except Exception:  # noqa: BLE001 - statistics must never break the sensors
                 _LOGGER.exception("HET.uz statistics import failed")
                 return

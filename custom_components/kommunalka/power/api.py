@@ -191,6 +191,11 @@ class HetUzApi:
         data = await self._get_json("get-monthly-consumption-by-tariff-new", {"year": year})
         return list((data or {}).get("data") or [])
 
+    async def get_eco_monthly(self, year: int) -> list[dict[str, Any]]:
+        """Given to the grid by month (solar panels): ecoKwh and kwh, already in kWh."""
+        data = await self._get_json("eco-monthly-consumption", {"year": year})
+        return list(((data or {}).get("data") or {}).get("dailyEcoKwhByYear") or [])
+
     async def get_readings_page(self, page: int, size: int) -> dict[str, Any]:
         """Daily meter readings, newest first (Spring page: content, last, totalElements)."""
         return await self._get_json(

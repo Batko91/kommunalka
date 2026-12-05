@@ -211,6 +211,15 @@
       "power_eco_current_month_calc_kwh": {
         "name": "Передано в сеть за текущий месяц"
       },
+      "power_export_yesterday": {
+        "name": "Передано в сеть за вчера"
+      },
+      "power_export_last_month": {
+        "name": "Передано в сеть за прошлый месяц"
+      },
+      "power_export_year": {
+        "name": "Передано в сеть с начала года"
+      },
       "power_current_tariff_price": {
         "name": "Текущая цена кВт·ч"
       },
