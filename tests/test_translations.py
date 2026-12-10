@@ -21,7 +21,7 @@ def keys(path: Path, prefix: str) -> set[str]:
 sensors = (keys(PKG / "gas" / "sensor.py", "gas") | keys(PKG / "power" / "sensor.py", "power")
            | keys(PKG / "water" / "sensor.py", "water"))
 selects = set(ATTR.findall((PKG / "gas" / "select.py").read_text(encoding="utf-8")))
-check("сенсоров найдено (19 газ + 28 свет, из них 3 отдачи в сеть, + 19 вода)", len(sensors), 66)
+check("сенсоров найдено (20 газ + 28 свет, из них 3 отдачи в сеть, + 19 вода)", len(sensors), 67)
 HUB = re.compile(r'HubSensor\(key="([a-z0-9_]+)"(?:, utilities=\("(gas|power)",\))?')
 hub = set()
 for key, only in HUB.findall((PKG / "hub_sensor.py").read_text(encoding="utf-8")):
@@ -49,6 +49,7 @@ for name in ("strings.json", "translations/ru.json", "translations/en.json"):
     ai_keys = ["ai_analysis"] + [f"{u}_ai_{k}" for u in ("gas", "power", "water") for k in ("plan", "forecast")]
     check(f"{name}: сущности ИИ", [k for k in ai_keys if "name" not in ent.get("sensor", {}).get(k, {})], [])
     check(f"{name}: кнопка ИИ", "name" in ent.get("button", {}).get("ai_analyze", {}), True)
+    check(f"{name}: кнопка «Газ: войти заново»", "name" in ent.get("button", {}).get("gas_relogin", {}), True)
     check(f"{name}: действие ИИ", "ai_analyze" in data["services"], True)
     check(f"{name}: частоты ИИ", sorted(data["selector"]["ai_frequency"]["options"]), ["day", "manual", "month", "week"])
     check(f"{name}: нет службы ai_task", "no_ai_task" in data["options"].get("abort", {}), True)

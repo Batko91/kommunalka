@@ -31,6 +31,13 @@ check("газ: 5-го не хватает на месяц", keys({**gas, "balanc
 check("до 5-го молчим", keys({**gas, "balance": 100000.0}, today=date(2026, 12, 3)), [])
 check("вход", keys({**gas, "login_required": True, "login_since": "2026-12-12"}), ["gas:login:2026-12-12"])
 check("вид выключен", keys({**gas, "login_required": True}, {"kinds": ["stale"]}), [])
+# газ ждёт входа после запуска HA (счёт неизвестен): хаб берёт только правило входа (ревью 10.12)
+waiting = {"utility": "gas", "waiting": True, "login_required": True, "login_since": "2026-12-12", "balance": None}
+check("ожидание входа: только «нужен вход»", [c.key for c in al.login_rule(waiting, {}, T)], ["gas:login:2026-12-12"])
+check("правило входа = то же, что в общих правилах",
+      [c.as_dict() for c in al.login_rule(waiting, {}, T)],
+      [c.as_dict() for c in al.rules({**gas, "login_required": True, "login_since": "2026-12-12"}, {}, T) if c.kind == "login"])
+check("ожидание без «нужен вход» — пусто", al.login_rule({**waiting, "login_required": False}, {}, T), [])
 
 power = {"utility": "power", "last_data": "2026-12-11", "month_used": 520.0, "price_now": 1000}
 check("свет: ступени 200 и 500", keys(power), ["power:step:2026-12-200", "power:step:2026-12-500"])

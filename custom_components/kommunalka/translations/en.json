@@ -457,6 +457,9 @@
       },
       "water_ai_forecast": {
         "name": "AI forecast for the month"
+      },
+      "gas_autologin_last": {
+        "name": "Last automatic login"
       }
     },
     "select": {
@@ -478,6 +481,9 @@
       },
       "ai_analyze": {
         "name": "Analyze now (AI)"
+      },
+      "gas_relogin": {
+        "name": "Log in again"
       }
     }
   },

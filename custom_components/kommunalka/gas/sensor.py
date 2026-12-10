@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfVolume
+from homeassistant.const import EntityCategory, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -104,6 +104,21 @@ def _tariff_attrs(data: dict[str, Any]) -> dict[str, Any]:
 def _readings_attrs(data: dict[str, Any]) -> dict[str, Any]:
     r = data.get("readings") or []
     return {"readings": list(reversed(r))[:24], "readings_total": len(r)}
+
+
+def _autologin(data: dict[str, Any]) -> dict[str, Any]:
+    a = data.get("autologin")
+    return a if isinstance(a, dict) else {}
+
+
+def _autologin_at(data: dict[str, Any]) -> datetime | None:
+    at = _autologin(data).get("at")
+    return datetime.fromisoformat(at) if at else None
+
+
+def _autologin_attrs(data: dict[str, Any]) -> dict[str, Any]:
+    a = _autologin(data)
+    return {k: a.get(k) for k in ("attempts", "captchas", "via", "manual")} if a else {}
 
 
 def _daily(data: dict[str, Any]) -> dict[str, Any]:
@@ -254,6 +269,16 @@ SENSORS: tuple[CabinetSensor, ...] = (
         icon="mdi:speedometer",
         value_fn=lambda d: _daily(d).get("m3_per_day"),
         attrs_fn=lambda d: {k: _daily(d).get(k) for k in ("from", "to", "days")},
+    ),
+    # газ входит сама (1.6.0): когда и как вошла в последний раз
+    CabinetSensor(
+        key="autologin_last",
+        translation_key="autologin_last",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:robot-outline",
+        value_fn=_autologin_at,
+        attrs_fn=_autologin_attrs,
     ),
 )
 

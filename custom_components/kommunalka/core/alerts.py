@@ -118,6 +118,23 @@ def penalty(balance: float | None, today: date) -> float:
 
 # ---------------- правила ----------------
 
+def login_rule(snap: dict[str, Any], settings: dict[str, Any], today: date) -> list[Condition]:
+    """«Нужен вход». Отдельно: хаб зовёт его и для газа, который ждёт входа (остальные правила тогда молчат)."""
+    s = {**DEFAULTS, **(settings or {})}
+    if "login" not in set(s["kinds"]) or not snap.get("login_required"):
+        return []
+    u = snap["utility"]
+    name = NAMES[u]
+    since = snap.get("login_since") or today.isoformat()
+    what = {
+        "gas": "кабинет газа просит войти заново (нужна капча)",
+        "water": "кабинет воды просит войти заново (код из SMS)",
+    }.get(u, "кабинет HET.uz не принимает пароль")
+    return [Condition(u, "login", since, IMPORTANT, f"{name}: нужен вход",
+                      f"{what[:1].upper() + what[1:]}. Настройки → Устройства и службы → Коммуналка → «{name}».",
+                      {"since": since})]
+
+
 def rules(snap: dict[str, Any], settings: dict[str, Any], today: date) -> list[Condition]:
     """Все условия ресурса. snap — см. hub.KommunalkaHub.snapshot()."""
     s = {**DEFAULTS, **(settings or {})}
@@ -127,15 +144,7 @@ def rules(snap: dict[str, Any], settings: dict[str, Any], today: date) -> list[C
     out: list[Condition] = []
 
     # (2) вход
-    if "login" in kinds and snap.get("login_required"):
-        since = snap.get("login_since") or today.isoformat()
-        what = {
-            "gas": "кабинет газа просит войти заново (нужна капча)",
-            "water": "кабинет воды просит войти заново (код из SMS)",
-        }.get(u, "кабинет HET.uz не принимает пароль")
-        out.append(Condition(u, "login", since, IMPORTANT, f"{name}: нужен вход",
-                             f"{what[:1].upper() + what[1:]}. Настройки → Устройства и службы → Коммуналка → «{name}».",
-                             {"since": since}))
+    out.extend(login_rule(snap, settings, today))
 
     # (1) данные не обновляются; у воды — пора передать показания (раз в месяц, с 20-го)
     if u == "water" and "stale" in kinds and snap.get("reading_due"):

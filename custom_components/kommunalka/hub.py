@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 from typing import Any
 
 import aiohttp
@@ -30,6 +32,7 @@ from homeassistant.util import dt as dt_util
 from .const import CONF_UTILITY, DOMAIN, UTILITY_GAS, UTILITY_POWER, UTILITY_WATER
 from .ai import SERVICE as AI_SERVICE, KommunalkaAI
 from .core import alerts, analysis, weather
+from .gas import captcha_push
 from .power.forecast import EXCLUDED as POWER_GAP, billing_ratio
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +49,7 @@ WEATHER_EVERY = timedelta(hours=12)
 ARCHIVE_EVERY = timedelta(days=7)
 HISTORY_LIMIT = 50
 NAVIEN_DAYS = 9  # recorder по умолчанию хранит 10 дней
+CAPTCHA_DIR = ("www", "kommunalka")  # /config/www/kommunalka → /local/kommunalka (www должна быть при старте HA)
 
 
 async def async_get_hub(hass: HomeAssistant) -> KommunalkaHub:
@@ -82,6 +86,7 @@ class KommunalkaHub:
         self._unsubs: list[Callable[[], None]] = []
         self._lock = asyncio.Lock()
         self._pending: Callable[[], None] | None = None  # отложенный полный прогон (один на все записи)
+        self._captcha_waiters: dict[str, asyncio.Future[str]] = {}  # пуш с капчей: nonce → ответ владельца
         self.ai = KommunalkaAI(self)  # ИИ-разбор (ai.py) — дополнительная функция, по умолчанию выключена
 
     # ---------- жизненный цикл ----------
@@ -106,6 +111,7 @@ class KommunalkaHub:
         ]
         self.hass.services.async_register(DOMAIN, "acknowledge", self._async_service_ack)
         self.hass.services.async_register(DOMAIN, AI_SERVICE, self.ai.async_service)
+        await self.hass.async_add_executor_job(_drop_captchas, Path(self.hass.config.path(*CAPTCHA_DIR)))
         _LOGGER.info("Коммуналка: хаб запущен — сделано в ACDC.uz ⚡")
 
     async def async_stop(self) -> None:
@@ -251,8 +257,18 @@ class KommunalkaHub:
         fc = {date.fromisoformat(k): v for k, v in (self.weather.get("forecast") or {}).items()}
         norm = weather.normals(temps) if temps else {}
         conditions: list[alerts.Condition] = []
+        frozen: set[str] = set()
         for utility, coord in list(self.coordinators.items()):
             snap = coord.snapshot()
+            if snap.get("waiting"):
+                # газ входит сама после запуска HA: долга/остатка ещё нет — иначе «долг» снялся бы и прозвучал снова.
+                # «Нужен вход» (сама не смогла) — всё равно: запись осталась на данных ожидания
+                frozen.add(utility)
+                conds = alerts.login_rule(snap, settings, today)
+                self.active[utility] = self._active_records(utility, skip={c.key for c in conds}) + [
+                    c.as_dict() for c in conds]
+                conditions += conds
+                continue
             await self._apply_forecast_model(utility, coord, snap, temps, fc, norm, today)
             snap = coord.snapshot()
             cache = (self.models_cache.get(utility) or {})
@@ -292,10 +308,22 @@ class KommunalkaHub:
             # и в список активных услуги — его показывают «Активные оповещения» и вкладка «Оповещения»
             self.active.setdefault(ai_cond.utility, []).append(ai_cond.as_dict())
         self._models_store.async_delay_save(lambda: self.models_cache, 10)
-        await self._deliver_all(conditions, settings, now)
+        await self._deliver_all(conditions, settings, now, frozen)
         self._notify_listeners()
 
-    async def _deliver_all(self, conditions: list[alerts.Condition], settings: dict[str, Any], now: datetime) -> None:
+    def _active_records(self, utility: str, skip: set[str]) -> list[dict[str, Any]]:
+        """Активные оповещения услуги из хранилища — в виде Condition.as_dict() (для панели, пока услуга заморожена)."""
+        out = []
+        for key, rec in (self.alert_state.get("records") or {}).items():
+            if rec.get("active") and rec.get("utility") == utility and key not in skip:
+                out.append({"utility": utility, "kind": rec.get("kind"), "period": key.split(":", 2)[-1],
+                            "level": rec.get("level"), "title": rec.get("title"), "message": rec.get("message"),
+                            "data": {}, "key": key})
+        return out
+
+    async def _deliver_all(
+        self, conditions: list[alerts.Condition], settings: dict[str, Any], now: datetime, frozen: set[str] = frozenset()
+    ) -> None:
         records: dict[str, dict[str, Any]] = self.alert_state.setdefault("records", {})
         seen = set()
         for cond in conditions:
@@ -321,7 +349,8 @@ class KommunalkaHub:
                 )
         # причины, которые исчезли
         for key, rec in list(records.items()):
-            if rec.get("active") and key not in seen and rec.get("utility") in self.coordinators:
+            if (rec.get("active") and key not in seen and rec.get("utility") in self.coordinators
+                    and rec.get("utility") not in frozen):
                 rec.update(active=False, cleared=now.isoformat())
                 persistent_notification.async_dismiss(self.hass, _nid(key))
                 if rec.get("kind") == "login":
@@ -387,6 +416,12 @@ class KommunalkaHub:
 
     async def _async_on_action(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
+        nonce = captcha_push.nonce_of(action)
+        if nonce is not None:
+            future = self._captcha_waiters.get(nonce)
+            if future is not None and not future.done():
+                future.set_result(captcha_push.normalize_answer(event.data.get("reply_text")))
+            return
         if action.startswith(ACK_PREFIX):
             self.acknowledge(action[len(ACK_PREFIX):])
 
@@ -415,6 +450,67 @@ class KommunalkaHub:
                             "acked": bool(rec.get("acked"))})
         order = {alerts.CRITICAL: 0, alerts.IMPORTANT: 1, alerts.INFO: 2}
         return sorted(out, key=lambda r: (order.get(r["level"], 3), r["since"]))
+
+    # ---------- газ: капча владельцу ----------
+
+    def push_targets(self) -> list[str]:
+        return [t for t in self.settings.get("notify") or [] if str(t).startswith("mobile_app_")]
+
+    async def async_ask_captcha(self, png: bytes, wait: float) -> str | None:
+        """Пуш с картинкой капчи и полем ввода на телефоны из оповещений; ответ или None (нет телефонов / тишина)."""
+        targets = self.push_targets()
+        if not targets:
+            _LOGGER.warning("Газ: некому прислать капчу — в оповещениях «Коммуналки» нет телефонов")
+            return None
+        nonce = secrets.token_urlsafe(12)
+        name = f"captcha_{nonce}.png"
+        path = Path(self.hass.config.path(*CAPTCHA_DIR, name))
+        future: asyncio.Future[str] = self.hass.loop.create_future()
+        self._captcha_waiters[nonce] = future
+        try:
+            await self.hass.async_add_executor_job(_write_file, path, png)
+            data = captcha_push.payload(f"/local/kommunalka/{name}", nonce)
+            sent = 0
+            for target in targets:
+                try:
+                    await self.hass.services.async_call("notify", target, data, blocking=False)
+                    sent += 1
+                except Exception as err:  # noqa: BLE001 — нет службы и т. п.
+                    _LOGGER.warning("Газ: пуш с капчей через notify.%s не отправлен: %s", target, err)
+            if not sent:
+                _LOGGER.warning("Газ: пуш с капчей не ушёл ни на один телефон — ответа ждать нечего")
+                return None
+            answer = await asyncio.wait_for(future, wait)
+            _LOGGER.warning("Газ: владелец ответил на капчу из пуша")
+            return answer or None
+        except TimeoutError:
+            _LOGGER.warning("Газ: на пуш с капчей не ответили за %s мин", int(wait // 60))
+            return None
+        finally:
+            self._captcha_waiters.pop(nonce, None)
+            await self.hass.async_add_executor_job(_remove_file, path)
+            for target in targets:
+                try:
+                    await self.hass.services.async_call(
+                        "notify", target, {"message": "clear_notification", "data": {"tag": captcha_push.TAG}},
+                        blocking=False,
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+
+    async def async_push_note(self, title: str, message: str) -> None:
+        """Простое оповещение о газе: в HA и пушем на телефоны из оповещений."""
+        persistent_notification.async_create(self.hass, message, title=title, notification_id=f"{DOMAIN}_gas_login")
+        for target in self.push_targets():
+            try:
+                await self.hass.services.async_call(
+                    "notify", target,
+                    {"title": title, "message": message,
+                     "data": {"tag": "kommunalka_gas_login", "url": "/config/integrations/integration/kommunalka"}},
+                    blocking=False,
+                )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Газ: пуш через notify.%s не отправлен: %s", target, err)
 
     # ---------- погода ----------
 
@@ -531,6 +627,26 @@ class KommunalkaHub:
 
 def _nid(key: str) -> str:
     return "kommunalka_" + "".join(ch if ch.isalnum() else "_" for ch in key)
+
+
+def _write_file(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def _remove_file(path: Path) -> None:
+    path.unlink(missing_ok=True)
+
+
+def _drop_captchas(folder: Path) -> None:
+    """Запуск хаба: ни одного живого ожидания капчи нет — все картинки капч прочь."""
+    if not folder.is_dir():
+        return
+    for path in folder.glob("captcha_*.png"):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 async def _get_json(session: aiohttp.ClientSession, url: str, params: dict[str, str]) -> Any:

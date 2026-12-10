@@ -36,6 +36,16 @@ EP_PAYMENTS = {
 USER_AGENT = "Mozilla/5.0"
 ACCEPT_LANGUAGE = "ru"
 
+# Профиль входа. 10.12.2026 разобран APK «HGT Abonent» 1.0.22 (re/hgt_customer_api.md): тот же бэкенд,
+# но приложение токен НЕ продлевает (заголовок продления сайта не читает) и живёт на одном токене.
+# Сессия сайта умирала на продлении (07.12 22:10, 10.12 14:40: новый токен сервер тут же «не находит»).
+# Новые входы — как приложение; старая запись без CONF_CLIENT остаётся «web» до перевхода.
+CLIENT_WEB = "web"
+CLIENT_MOBILE = "mobile"
+MOBILE_USER_AGENT = "okhttp/4.12.0"  # ставит сам OkHttp приложения
+MOBILE_APP_VERSION = "1.0.22"  # заголовок version (BuildConfig.APP_VERSION)
+MOBILE_OS = "android"
+
 # значения по умолчанию из формы кабинета
 DEFAULT_PERSON_TYPE = 0
 DEFAULT_LANG = "ru"
@@ -43,10 +53,14 @@ DEFAULT_LANG = "ru"
 # config entry
 CONF_PHONE = "phone"
 CONF_USERNAME = "username"
-CONF_PASSWORD = "password"  # не хранится после входа; только для шага
+CONF_PASSWORD = "password"  # хранится в записи газа с 1.6.0: газ входит сама, когда сессия умирает (решение владельца 10.12.2026)
+CONF_AUTOLOGIN = "autologin"  # {"deaths": [ISO UTC смертей сессии за сутки], "last": последний самостоятельный вход}
 CONF_TOKEN = "token"
 CONF_CUSTOMERS_ID = "customers_id"
 CONF_ACCOUNT_NUMBER = "account_number"
+CONF_CLIENT = "client"  # профиль входа: CLIENT_WEB / CLIENT_MOBILE
+CONF_USER_ID = "user_id"  # id пользователя из ответа входа — заголовок user_id мобильного профиля
+CONF_TOKEN_AT = "token_at"  # когда получен текущий токен (вход или продление), ISO UTC — для журнала
 
 # Наблюдение за сроком жизни токена: опрос раз в час (05.12.2026).
 # Когда узнаем реальный TTL — выставить по нему (владелец хочет ~раз в день).

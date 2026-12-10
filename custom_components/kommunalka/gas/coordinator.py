@@ -17,22 +17,33 @@ from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
     statistics_during_period,
 )
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.const import UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import VolumeConverter
 
 from . import forecast, history, osv, parsing
-from . import session
+from . import autologin, session
 from .api import CabinetApi, CabinetApiError, CabinetAuthError
+from .autologin_io import CabinetLoginIO
 from .const import (
+    CLIENT_WEB,
+    CONF_AUTOLOGIN,
+    CONF_CLIENT,
     CONF_CUSTOMERS_ID,
+    CONF_PASSWORD,
+    CONF_PHONE,
     CONF_TOKEN,
+    CONF_TOKEN_AT,
+    CONF_USER_ID,
+    CONF_USERNAME,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     EP_PAYMENTS,
@@ -65,11 +76,17 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.entry = entry
         self._api = CabinetApi(
-            async_get_clientsession(hass), token=entry.data.get(CONF_TOKEN)
+            async_get_clientsession(hass),
+            token=entry.data.get(CONF_TOKEN),
+            client=entry.data.get(CONF_CLIENT, CLIENT_WEB),  # запись до 1.5.2 — как сайт
+            user_id=entry.data.get(CONF_USER_ID),
         )
         self._customers_id = entry.data.get(CONF_CUSTOMERS_ID)
-        self._token_since = dt_util.utcnow()  # с входа, запуска или последнего продления сервером
+        # с входа или последнего продления (из записи — переживает перезапуск HA); старые записи — с запуска
+        self._token_since = dt_util.parse_datetime(entry.data.get(CONF_TOKEN_AT) or "") or dt_util.utcnow()
         self._chat_id: Any = None  # чат поддержки: его опрос продлевает сессию (token_crypto.py)
+        # первый 401 из серии подряд: вход просим, только когда 401 идут session.AUTH_GRACE
+        self._auth_fail_since: dt.datetime | None = None
         # statistic_id в HA — только нижний регистр; entry_id (ULID) — в верхнем
         prefix = entry.entry_id.lower()
         self.consumption_statistic_id = f"{DOMAIN}:{prefix}_gas_consumption"
@@ -96,6 +113,13 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today = dt.date.today()
         self.selected_year = today.year
         self.selected_month = today.month
+        # газ входит сама (1.6.0): фоновая задача входа, «сама не смогла — дальше как раньше», распознаватель
+        self._autologin_task: asyncio.Task | None = None
+        self._login_limits = autologin.Limits()
+        self._flags = autologin.SessionFlags()  # сама/кнопкой, мёртвая сессия, пароль не принят
+        self._solver: Any = None
+        self._solver_tried = False
+        self.autologin_last: dict[str, Any] | None = (entry.data.get(CONF_AUTOLOGIN) or {}).get("last")
 
     # ---- ОСВ: кэш и выбор месяца (selects) ----
 
@@ -151,6 +175,8 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_update_listeners()
 
     async def _async_update_data(self) -> dict[str, Any]:
+        if self._flags.dead:
+            raise ConfigEntryAuthFailed("газ сама не вошла — нужен вход владельца")
         try:
             customers = await self._api.get_customers()
             if not customers:
@@ -183,6 +209,27 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._meters_id = meters[0]["id"]
 
         except CabinetAuthError as err:
+            now = dt_util.utcnow()
+            if self.data is not None and not session.give_up(self._auth_fail_since or now, now):
+                # сервер бывает даёт 401 при живом токене: пульс раз в минуту проверит ещё раз
+                self._auth_fail_since = self._auth_fail_since or now
+                _LOGGER.warning("Кабинет: опрос — 401 (%s); вход пока не прошу, пульс проверит ещё раз", err)
+                raise UpdateFailed(f"кабинет отклонил токен, жду до {session.AUTH_GRACE.seconds // 60} мин") from err
+            if self.autologin_running:
+                if self.data is None:
+                    return self._waiting_data()
+                raise UpdateFailed("сессия кабинета умерла — газ входит сама") from err
+            if self._can_autologin():
+                _LOGGER.warning(
+                    "Кабинет: токен отклонён сервером (401) — вхожу сама: %s; %s",
+                    err, session.token_report(self._token_since, self._api.last_ok_at, dt_util.utcnow()),
+                )
+                self.start_autologin(manual=False)
+                if self.data is None:
+                    # первый опрос после запуска HA (часто — после отключения света): сущности поднимаются
+                    # с данными из кэша, настоящие — сразу после входа
+                    return self._waiting_data()
+                raise UpdateFailed("сессия кабинета умерла — газ входит сама") from err
             # наблюдение: фиксируем смерть токена — простой и возраст
             _LOGGER.warning(
                 "Кабинет: токен отклонён сервером (401), нужен повторный вход: %s; %s; %s",
@@ -196,8 +243,16 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(str(err)) from err
 
         self.login_since = None
+        self._auth_fail_since = None
         self._keep_renewed_token()
-        _LOGGER.info("Кабинет: опрос успешен (%s)", dt_util.now().isoformat(timespec="seconds"))
+        # наблюдение (10.12.2026): живёт ли токен мобильного входа без продлений — видно без DEBUG
+        _LOGGER.info(
+            "Кабинет: опрос успешен (%s); вход: %s, токен у интеграции %s мин, продлений сервером: %s",
+            dt_util.now().isoformat(timespec="seconds"),
+            self._api.client,
+            session.minutes(dt_util.utcnow() - self._token_since),
+            self._api.renewals,
+        )
 
         period = osv.row_period(m_account)
         if period is not None:
@@ -223,7 +278,16 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "history": self._history,
             "forecast": self.forecast,
             "readings": self.readings,
+            "autologin": self.autologin_last,
         }
+
+    @property
+    def waiting_login(self) -> bool:
+        """Запуск HA с мёртвым токеном: сущности на данных из кэша, счёт неизвестен — газ входит сама."""
+        return self.data is not None and self.data.get("customer") is None
+
+    def press_refusal(self) -> str | None:
+        return self._flags.press_refusal()
 
     def snapshot(self) -> dict[str, Any]:
         """Данные для оповещений и моделей (hub.py): только то, что уже есть в памяти."""
@@ -247,6 +311,7 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         customer = (self.data or {}).get("customer")
         return {
             "utility": "gas",
+            "waiting": self.waiting_login,  # хаб не трогает оповещения газа, пока счёт неизвестен
             "login_required": self.login_since is not None,
             "login_since": self.login_since,
             "last_data": self.readings[-1]["date"][:10] if self.readings else None,
@@ -268,16 +333,165 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         if self._api.token_renewed_at is not None:
             self._token_since = self._api.token_renewed_at
-        _LOGGER.info("Кабинет: сервер продлил сессию (продлений: %s)", self._api.renewals)
-        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, CONF_TOKEN: token})
+        _LOGGER.info("Кабинет: сервер продлил сессию (продлений: %s, вход: %s)", self._api.renewals, self._api.client)
+        self.hass.config_entries.async_update_entry(
+            self.entry,
+            data={**self.entry.data, CONF_TOKEN: token, CONF_TOKEN_AT: self._token_since.isoformat()},
+        )
+
+    # ---- газ входит сама (spec 2026-12-10) ----
+
+    @property
+    def autologin_running(self) -> bool:
+        return self._autologin_task is not None and not self._autologin_task.done()
+
+    def _can_autologin(self) -> bool:
+        return bool(self.entry.data.get(CONF_PASSWORD)) and self._flags.can_auto()
+
+    @callback
+    def start_autologin(self, *, manual: bool) -> bool:
+        """Запустить самостоятельный вход в фоне. False — уже идёт или пароля нет."""
+        if self.autologin_running or not self.entry.data.get(CONF_PASSWORD):
+            return False
+        self._flags.started(manual=manual)
+        self._autologin_task = self.entry.async_create_background_task(
+            self.hass, self._async_autologin(manual), f"{DOMAIN} gas autologin"
+        )
+        return True
+
+    def _waiting_data(self) -> dict[str, Any]:
+        """Данные на время входа при запуске HA: счёт неизвестен, история и прогноз — из кэша."""
+        if not self.forecast:
+            self.forecast = self._build_forecast(None)  # по кэшу ОСВ: прогноз без остатка на счёте
+        return {
+            "customer": None,
+            "customers_id": self._customers_id,
+            "m_account": None,
+            "m_rows": [],
+            "meters": [],
+            "history": self._history,
+            "forecast": self.forecast,
+            "readings": self.readings,
+            "autologin": self.autologin_last,
+        }
+
+    @callback
+    def _update_entry(self, **changes: Any) -> None:
+        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, **changes})
+
+    async def _async_solver(self) -> Any:
+        """Распознаватель — один раз, в executor (numpy и веса). Нет файла/numpy → None: сразу пуш."""
+        if not self._solver_tried:
+            self._solver_tried = True
+            self._solver = await self.hass.async_add_executor_job(_load_solver)
+        return self._solver
+
+    async def _async_solve(self, png: bytes) -> tuple[str, bool]:
+        sol = await self.hass.async_add_executor_job(self._solver.solve, png)
+        return sol.text, sol.confident
+
+    async def _async_ask_owner(self, png: bytes, reason: str) -> str | None:
+        from ..hub import get_hub  # хаб импортирует газ — избегаем круга при загрузке модуля
+
+        hub = get_hub(self.hass)
+        _LOGGER.warning("Газ: прошу капчу у владельца пушем (причина: %s)", reason)
+        return await hub.async_ask_captcha(png, self._login_limits.push_wait) if hub else None
+
+    async def _async_wait_started(self) -> None:
+        started = asyncio.Event()
+
+        @callback
+        def _started(_hass: HomeAssistant) -> None:
+            started.set()
+
+        unsub = async_at_started(self.hass, _started)  # уже запущен — сразу
+        try:
+            await started.wait()
+        finally:
+            unsub()
+
+    async def _async_autologin(self, manual: bool) -> None:
+        now = dt_util.utcnow()
+        info = dict(self.entry.data.get(CONF_AUTOLOGIN) or {})
+        deaths = autologin.recent_deaths(list(info.get("deaths") or []), now)
+        if not manual:
+            deaths.append(now.isoformat())
+        info["deaths"] = deaths
+        self._update_entry(**{CONF_AUTOLOGIN: info})
+        solver = await self._async_solver()
+        machine = autologin.AutoLogin(deaths_24h=len(deaths), solver_ready=solver is not None,
+                                      limits=self._login_limits)
+        data = self.entry.data
+        io = CabinetLoginIO(
+            self._api,
+            username=data.get(CONF_PHONE) or data.get(CONF_USERNAME, ""),  # мастер входа шлёт логин из phone
+            password=data[CONF_PASSWORD],
+            solve=self._async_solve,
+            ask_owner=self._async_ask_owner,
+            # запуск HA (часто — после отключения света): службы notify.mobile_app_* и хаб появляются позже
+            before_push=self._async_wait_started,
+        )
+        try:
+            outcome = await autologin.run_autologin(io, machine)
+        except Exception:  # noqa: BLE001 — сбой своего кода не должен оставить газ без входа навсегда
+            _LOGGER.exception("Газ: самостоятельный вход упал")
+            outcome = autologin.Outcome(False, "error", machine.attempts, machine.captchas, machine.pushes, "")
+        if outcome.ok:
+            self._autologin_done(info, outcome, manual)
+            await self.async_request_refresh()
+        else:
+            await self._async_autologin_failed(info, outcome, manual)
+
+    @callback
+    def _autologin_done(self, info: dict[str, Any], outcome: autologin.Outcome, manual: bool) -> None:
+        now = dt_util.utcnow()
+        last = {"at": now.isoformat(), "attempts": outcome.attempts + 1, "captchas": outcome.captchas,
+                "via": outcome.via, "manual": manual}
+        info["last"] = self.autologin_last = last
+        self._token_since = now
+        self._auth_fail_since = None
+        self.login_since = None
+        self._flags.succeeded()  # пульс и самостоятельный вход снова работают (и после неудачи — вход кнопкой)
+        for flow in self.entry.async_get_active_flows(self.hass, {SOURCE_REAUTH}):
+            self.hass.config_entries.flow.async_abort(flow["flow_id"])  # «нужен вход» больше не нужен
+        persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_gas_login")
+        self._update_entry(**{
+            CONF_TOKEN: self._api.token, CONF_TOKEN_AT: now.isoformat(), CONF_CLIENT: CLIENT_WEB,
+            CONF_USER_ID: self._api.user_id, CONF_AUTOLOGIN: info,
+        })
+        _LOGGER.warning("Газ: вошла сама (попытка %s, капч %s, %s)", last["attempts"], outcome.captchas,
+                        "ответ владельца из пуша" if outcome.via == "push" else "распознаватель")
+
+    async def _async_autologin_failed(self, info: dict[str, Any], outcome: autologin.Outcome, manual: bool) -> None:
+        _LOGGER.warning("Газ: сама не вошла (%s; попыток %s, капч %s, пушей %s)%s", outcome.reason, outcome.attempts,
+                        outcome.captchas, outcome.pushes, "" if manual else " — нужен вход в настройках HA")
+        self._update_entry(**{CONF_AUTOLOGIN: info})
+        reauth = self._flags.failed(outcome.reason)
+        if outcome.reason == autologin.R_WRONG_PASSWORD:
+            from ..hub import get_hub
+
+            hub = get_hub(self.hass)
+            if hub:
+                await hub.async_push_note(
+                    "Газ: кабинет не пустил",
+                    "Кабинет газа не принял вход с сохранённым паролем (ответ сервера — в журнале HA). "
+                    "Войдите заново: Настройки → «Коммуналка» → Газ → «Перенастроить».",
+                )
+        if self._flags.dead:
+            # сессия мертва и сама не вошла: токеном больше не пользуемся, ждём вход владельца
+            self.login_since = self.login_since or dt_util.now().date().isoformat()
+        if reauth:
+            self.entry.async_start_reauth(self.hass)
 
     async def async_keepalive(self, _now: Any = None) -> None:
         """Пульс между часовыми опросами: один лёгкий GET, если токеном давно не пользовались.
 
-        Сессия кабинета, похоже, гаснет от простоя. Только когда последний опрос успешен:
-        после 401 запись ждёт входа владельца, и токеном больше не пользуемся.
+        Сессия кабинета, похоже, гаснет от простоя. Только когда последний опрос успешен или идёт
+        ожидание после 401: когда запись уже просит вход владельца, токеном больше не пользуемся.
         """
-        if not self.last_update_success:
+        if not self._flags.pulse_allowed(self.autologin_running):
+            return  # идёт самостоятельный вход или он не удался: мёртвым токеном не стучим
+        if not self.last_update_success and self._auth_fail_since is None:
             return
         if not session.keepalive_due(self._api.last_ok_at, dt_util.utcnow()):
             return
@@ -287,17 +501,28 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 await self._api.get_customers()
             self._keep_renewed_token()
+            if self._auth_fail_since is not None:
+                _LOGGER.warning("Кабинет: сессия ожила сама через %s мин после первого 401 — вход не нужен",
+                                session.minutes(dt_util.utcnow() - self._auth_fail_since))
+                self._auth_fail_since = None
+                if not self.last_update_success:
+                    await self.async_request_refresh()
             _LOGGER.debug("Кабинет: пульс прошёл; %s; продлений сервером: %s; %s",
                           session.token_report(self._token_since, self._api.last_ok_at, dt_util.utcnow()),
                           self._api.renewals, self._api.cookie_note())
         except CabinetAuthError as err:
+            now = dt_util.utcnow()
+            self._auth_fail_since = self._auth_fail_since or now
             _LOGGER.warning(
-                "Кабинет: пульс — токен отклонён (%s); %s; %s",
+                "Кабинет: пульс — токен отклонён (%s); %s; %s; 401 подряд %s мин из %s",
                 err,
-                session.token_report(self._token_since, self._api.last_ok_at, dt_util.utcnow()),
+                session.token_report(self._token_since, self._api.last_ok_at, now),
                 self._api.cookie_note(),
+                session.minutes(now - self._auth_fail_since),
+                session.AUTH_GRACE.seconds // 60,
             )
-            await self.async_refresh()  # опрос получит 401 и переведёт запись во «вход заново»
+            if session.give_up(self._auth_fail_since, now):
+                await self.async_refresh()  # опрос получит 401 и переведёт запись во «вход заново»
         except CabinetApiError as err:
             _LOGGER.debug("Кабинет: пульс не прошёл: %s", err)
 
@@ -541,6 +766,17 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         rows = stats.get(statistic_id) or []
         return float(rows[-1].get("sum") or 0) if rows else 0.0
+
+
+def _load_solver() -> Any:
+    """Распознаватель капчи (в executor). Без файла весов или numpy — None: при смерти сессии сразу пуш."""
+    try:
+        from .captcha_solver import CaptchaSolver
+
+        return CaptchaSolver()
+    except Exception as err:  # noqa: BLE001 — ImportError, нет файла, испорчен файл
+        _LOGGER.warning("Газ: распознаватель капчи недоступен (%s) — при смерти сессии капча придёт пушем", err)
+        return None
 
 
 def _pick_customer(

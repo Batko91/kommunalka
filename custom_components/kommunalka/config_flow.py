@@ -1,7 +1,7 @@
 """Вход в «Коммуналку»: меню «Газ / Свет», затем вход в выбранный кабинет.
 
-Газ: логин + пароль, затем капча картинкой в окне HA; пароль не хранится, при протухшем
-токене — повторный вход (reauth). Свет: номер счёта + пароль (HET.uz перелогинивается сам).
+Газ: логин + пароль, затем капча картинкой в окне HA. Пароль хранится в записи (с 1.6.0): когда
+сессия умирает, газ входит сама (распознаватель капчи, иначе капча пушем); не смогла — повторный вход (reauth). Свет: номер счёта + пароль (HET.uz перелогинивается сам).
 Вода: номер счёта, затем код из SMS (код не хранится) или PIN, если он задан в кабинете
 (PIN хранится — тогда HA входит заново сам).
 """
@@ -18,13 +18,25 @@ from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.helpers import selector as sel
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_UTILITY, DOMAIN, TITLE_GAS, TITLE_POWER, TITLE_WATER, UTILITY_GAS, UTILITY_POWER, UTILITY_WATER,
 )
 from .core import alerts
-from .gas.api import CabinetApi, CabinetApiError, CabinetAuthError, CabinetCaptchaError
-from .gas.const import CONF_ACCOUNT_NUMBER, CONF_CUSTOMERS_ID, CONF_PHONE, CONF_TOKEN, CONF_USERNAME
+from .gas.api import CabinetApi, CabinetApiError, CabinetAuthError, CabinetCaptchaError, CabinetWrongCaptcha
+from .gas.const import (
+    CLIENT_WEB,
+    CONF_ACCOUNT_NUMBER,
+    CONF_AUTOLOGIN,
+    CONF_CLIENT,
+    CONF_CUSTOMERS_ID,
+    CONF_PHONE,
+    CONF_TOKEN,
+    CONF_TOKEN_AT,
+    CONF_USER_ID,
+    CONF_USERNAME,
+)
 from .power.api import HetUzApi, HetUzApiError, HetUzAuthError
 from .power.const import CONF_LOGIN, DEFAULT_SCAN_INTERVAL
 from .water.api import UzsuvApi, WaterApiError, WaterServerError
@@ -75,7 +87,10 @@ class KommunalkaConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_captcha(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         session = async_get_clientsession(self.hass)
-        api = CabinetApi(session)
+        # вход как мобильное приложение HGT Abonent: его токен живёт без продлений (re/hgt_customer_api.md)
+        # вход как сайт: только ему сервер продлевает токен (заголовок в ответах). Мобильный профиль
+        # (HGT Abonent) 10.12.2026: токен без продлений умирал через ~20 мин даже при пульсе раз в минуту.
+        api = CabinetApi(session, client=CLIENT_WEB)
         errors: dict[str, str] = {}
 
         if user_input is not None and self._captcha_token:
@@ -88,12 +103,14 @@ class KommunalkaConfigFlow(ConfigFlow, domain=DOMAIN):
                     captcha_token=self._captcha_token,
                     captcha_result=user_input["captcha_result"].strip(),
                 )
-            except CabinetAuthError as err:
-                _LOGGER.warning("Газ: вход отклонён: %s", err)
+            except CabinetWrongCaptcha as err:
+                _LOGGER.warning("Газ: вход отклонён — капча неверна: «%s»", err)
                 self._last_error = str(err)
-                low = str(err).lower()
-                is_captcha = any(w in low for w in ("aptcha", "kapcha", "kaptcha", "капч"))
-                errors["base"] = "invalid_captcha" if is_captcha else "invalid_auth"
+                errors["base"] = "invalid_captcha"
+            except CabinetAuthError as err:
+                _LOGGER.warning("Газ: вход отклонён (%s): «%s»", type(err).__name__, err)
+                self._last_error = str(err)
+                errors["base"] = "invalid_auth"
             except CabinetApiError as err:
                 _LOGGER.error("Газ: ошибка входа: %s", err)
                 self._last_error = str(err)
@@ -142,9 +159,15 @@ class KommunalkaConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_TOKEN: api.token or token,  # сервер мог уже продлить сессию новым токеном
             CONF_CUSTOMERS_ID: customers_id,
             CONF_ACCOUNT_NUMBER: account_number,
+            CONF_CLIENT: api.client,
+            CONF_USER_ID: api.user_id,
+            CONF_TOKEN_AT: dt_util.utcnow().isoformat(),
+            CONF_PASSWORD: self._creds[CONF_PASSWORD],  # газ входит сама, когда сессия умирает (1.6.0)
         }
 
         if self._reauth_entry is not None:
+            if self._reauth_entry.data.get(CONF_AUTOLOGIN):  # смерти за сутки и последний вход — не терять
+                data[CONF_AUTOLOGIN] = self._reauth_entry.data[CONF_AUTOLOGIN]
             # перезагрузка запланирована, окно закрывается сразу (не ждём загрузку истории)
             return self.async_update_reload_and_abort(self._reauth_entry, data=data, reason="reauth_successful")
 
