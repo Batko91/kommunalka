@@ -23,7 +23,8 @@ class CabinetLoginIO:
         self,
         api: CabinetApi,
         *,
-        username: str,
+        username: str = "",
+        phone: str = "",
         password: str,
         solve: Callable[[bytes], Awaitable[tuple[str, bool]]],
         ask_owner: Callable[[bytes, str], Awaitable[str | None]],
@@ -32,7 +33,8 @@ class CabinetLoginIO:
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._api = api
-        self._username = username
+        self._username = username  # вход по логину: логин здесь, phone пустой (login_id.login_fields)
+        self._phone = phone  # вход по телефону: 9 цифр здесь, username пустой
         self._password = password
         self._solve = solve
         self._ask_owner = ask_owner
@@ -68,7 +70,7 @@ class CabinetLoginIO:
         try:
             await self._api.login(
                 username=self._username,
-                phone="",
+                phone=self._phone,
                 password=self._password,
                 captcha_token=captcha_token,
                 captcha_result=answer,

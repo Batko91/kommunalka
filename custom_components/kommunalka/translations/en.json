@@ -12,9 +12,25 @@
       },
       "gas": {
         "title": "Hududgaz cabinet login",
-        "description": "Sign in to cabinetaskug.hududgaz.uz with the same login and password as on the website («By login» tab). No account yet — register on the website with your phone number (SMS). Forgot the password — «Restore password» in the website's login window. A captcha follows; the password is not stored.",
+        "description": "How do you sign in on cabinetaskug.hududgaz.uz? Pick the same tab as on the website.\n\n• No account yet — «Register» on the website: only your phone number is needed, an SMS follows.\n• Forgot the password — «Restore password» in the website's login window (SMS code).\n\nThe password is kept in Home Assistant: when the cabinet session drops, the integration signs in again by itself.",
+        "menu_options": {
+          "gas_login": "By login",
+          "gas_phone": "By phone"
+        }
+      },
+      "gas_login": {
+        "title": "Sign in by login",
+        "description": "The same login and password as on the website («By login» tab). A captcha follows.",
         "data": {
-          "phone": "Login (as on the website)",
+          "username": "Login (as on the website)",
+          "password": "Password"
+        }
+      },
+      "gas_phone": {
+        "title": "Sign in by phone",
+        "description": "The phone number linked to the gas cabinet and the website password («By phone» tab). Any format: +998 90 123-45-67 or 901234567. A captcha follows.",
+        "data": {
+          "phone": "Phone",
           "password": "Password"
         }
       },
@@ -23,14 +39,6 @@
         "description": "Enter the characters from the image:\n\n{captcha}\n\n{error_hint}",
         "data": {
           "captcha_result": "Captcha code"
-        }
-      },
-      "reauth_confirm": {
-        "title": "Re-authenticate cabinet",
-        "description": "Token expired. Enter the password again, then the captcha.",
-        "data": {
-          "phone": "Login (as on the website)",
-          "password": "Password"
         }
       },
       "power": {
@@ -79,6 +87,7 @@
       "cannot_connect": "Could not reach the cabinet.",
       "unknown": "Unexpected error occurred.",
       "invalid_captcha": "Wrong captcha code. Try again.",
+      "invalid_phone": "The number is 9 digits after +998, e.g. 90 123 45 67.",
       "acdc": "⚡ «Kommunalka» was made by ACDC.uz — https://acdc.uz. Now enter your real login 🙂",
       "invalid_code": "Wrong SMS code.",
       "invalid_pin": "Wrong PIN.",

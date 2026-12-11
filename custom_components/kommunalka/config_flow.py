@@ -1,6 +1,6 @@
 """Вход в «Коммуналку»: меню «Газ / Свет», затем вход в выбранный кабинет.
 
-Газ: логин + пароль, затем капча картинкой в окне HA. Пароль хранится в записи (с 1.6.0): когда
+Газ: по логину или по телефону (как вкладки на сайте, 1.7.0) + пароль, затем капча картинкой в окне HA. Пароль хранится в записи (с 1.6.0): когда
 сессия умирает, газ входит сама (распознаватель капчи, иначе капча пушем); не смогла — повторный вход (reauth). Свет: номер счёта + пароль (HET.uz перелогинивается сам).
 Вода: номер счёта, затем код из SMS (код не хранится) или PIN, если он задан в кабинете
 (PIN хранится — тогда HA входит заново сам).
@@ -31,12 +31,16 @@ from .gas.const import (
     CONF_AUTOLOGIN,
     CONF_CLIENT,
     CONF_CUSTOMERS_ID,
+    CONF_LOGIN_MODE,
     CONF_PHONE,
     CONF_TOKEN,
     CONF_TOKEN_AT,
     CONF_USER_ID,
     CONF_USERNAME,
+    LOGIN_MODE_LOGIN,
+    LOGIN_MODE_PHONE,
 )
+from .gas.login_id import login_fields, normalize_phone
 from .power.api import HetUzApi, HetUzApiError, HetUzAuthError
 from .power.const import CONF_LOGIN, DEFAULT_SCAN_INTERVAL
 from .water.api import UzsuvApi, WaterApiError, WaterServerError
@@ -74,16 +78,51 @@ class KommunalkaConfigFlow(ConfigFlow, domain=DOMAIN):
     # ---------- газ ----------
 
     async def async_step_gas(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Как входить: по логину или по телефону — те же вкладки, что на сайте. И новый газ, и повторный вход."""
+        return self.async_show_menu(step_id="gas", menu_options=["gas_login", "gas_phone"])
+
+    def _gas_suggested(self, mode: str) -> str:
+        """Логин или телефон прежней записи — если она входила тем же способом."""
+        if self._reauth_entry is None or self._reauth_entry.data.get(CONF_LOGIN_MODE, LOGIN_MODE_LOGIN) != mode:
+            return ""
+        fields = login_fields(self._reauth_entry.data)
+        return fields["phone"] if mode == LOGIN_MODE_PHONE else fields["username"]
+
+    async def async_step_gas_login(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        login = self._gas_suggested(LOGIN_MODE_LOGIN)
         if user_input is not None:
-            login = user_input[CONF_PHONE].strip()
+            login = user_input[CONF_USERNAME].strip()
             if _is_easter(login):
                 errors["base"] = "acdc"
             else:
-                self._creds = {CONF_PHONE: login, CONF_USERNAME: login, CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                # логин и в phone, как мастер до 1.7.0: старые записи читаются так же
+                self._creds = {CONF_LOGIN_MODE: LOGIN_MODE_LOGIN, CONF_PHONE: login, CONF_USERNAME: login,
+                               CONF_PASSWORD: user_input[CONF_PASSWORD]}
                 return await self.async_step_captcha()
-        schema = vol.Schema({vol.Required(CONF_PHONE): str, vol.Required(CONF_PASSWORD): str})
-        return self.async_show_form(step_id="gas", data_schema=schema, errors=errors)
+        schema = vol.Schema({
+            vol.Required(CONF_USERNAME, description={"suggested_value": login}): str,
+            vol.Required(CONF_PASSWORD): str,
+        })
+        return self.async_show_form(step_id="gas_login", data_schema=schema, errors=errors)
+
+    async def async_step_gas_phone(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        typed = self._gas_suggested(LOGIN_MODE_PHONE)
+        if user_input is not None:
+            typed = user_input[CONF_PHONE]
+            phone = normalize_phone(typed)
+            if phone is None:
+                errors[CONF_PHONE] = "invalid_phone"  # в кабинет с таким номером не идём
+            else:
+                self._creds = {CONF_LOGIN_MODE: LOGIN_MODE_PHONE, CONF_PHONE: phone, CONF_USERNAME: "",
+                               CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                return await self.async_step_captcha()
+        schema = vol.Schema({
+            vol.Required(CONF_PHONE, description={"suggested_value": typed}): str,
+            vol.Required(CONF_PASSWORD): str,
+        })
+        return self.async_show_form(step_id="gas_phone", data_schema=schema, errors=errors)
 
     async def async_step_captcha(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         session = async_get_clientsession(self.hass)
@@ -95,10 +134,9 @@ class KommunalkaConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None and self._captcha_token:
             try:
-                # вход в режиме "логин": логин идёт в username, phone пустой
+                # по логину: логин в username, phone пустой; по телефону — наоборот (как сайт)
                 token = await api.login(
-                    username=self._creds[CONF_PHONE],
-                    phone="",
+                    **login_fields(self._creds),
                     password=self._creds[CONF_PASSWORD],
                     captcha_token=self._captcha_token,
                     captcha_result=user_input["captcha_result"].strip(),
@@ -154,6 +192,7 @@ class KommunalkaConfigFlow(ConfigFlow, domain=DOMAIN):
 
         data = {
             CONF_UTILITY: UTILITY_GAS,
+            CONF_LOGIN_MODE: self._creds.get(CONF_LOGIN_MODE, LOGIN_MODE_LOGIN),
             CONF_PHONE: self._creds[CONF_PHONE],
             CONF_USERNAME: self._creds.get(CONF_USERNAME, ""),
             CONF_TOKEN: api.token or token,  # сервер мог уже продлить сессию новым токеном
@@ -181,28 +220,8 @@ class KommunalkaConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._reauth_entry and self._reauth_entry.data.get(CONF_UTILITY) == UTILITY_WATER:
             self._water_account = self._reauth_entry.data.get(CONF_ACCOUNT, "")
             return await self.async_step_water_reauth()
-        if self._reauth_entry:
-            self._creds = {
-                CONF_PHONE: self._reauth_entry.data.get(CONF_PHONE, ""),
-                CONF_USERNAME: self._reauth_entry.data.get(CONF_USERNAME, ""),
-                CONF_PASSWORD: "",
-            }
-        return await self.async_step_reauth_confirm()
-
-    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if user_input is not None:
-            login = user_input[CONF_PHONE].strip()
-            self._creds[CONF_PHONE] = login
-            self._creds[CONF_USERNAME] = login
-            self._creds[CONF_PASSWORD] = user_input[CONF_PASSWORD]
-            return await self.async_step_captcha()
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_PHONE, default=self._creds.get(CONF_PHONE, "")): str,
-                vol.Required(CONF_PASSWORD): str,
-            }
-        )
-        return self.async_show_form(step_id="reauth_confirm", data_schema=schema)
+        # газ: снова «по логину / по телефону» (способ можно сменить), логин или телефон подставлен
+        return await self.async_step_gas()
 
     # ---------- свет ----------
 
@@ -338,9 +357,7 @@ class KommunalkaConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_water_reauth()
         if entry.data.get(CONF_UTILITY) == UTILITY_GAS:
             self._reauth_entry = entry
-            self._creds = {CONF_PHONE: entry.data.get(CONF_PHONE, ""), CONF_USERNAME: entry.data.get(CONF_USERNAME, ""),
-                           CONF_PASSWORD: ""}
-            return await self.async_step_reauth_confirm()
+            return await self.async_step_gas()
         errors: dict[str, str] = {}
         if user_input is not None:
             api = HetUzApi(login=entry.data[CONF_LOGIN], password=user_input[CONF_PASSWORD],

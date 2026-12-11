@@ -34,14 +34,20 @@ def show(label: str, step: dict) -> None:
 entries = {e["entry_id"]: e for e in call("GET", "/api/config/config_entries/entry?domain=kommunalka")}
 print("записей kommunalka:", len(entries), "| состояния:", sorted(e.get("state") for e in entries.values()))
 
-# 1) пасхалка в газе, свете и воде (до обращения к кабинетам)
-for menu_step, body in (("gas", {"phone": "ACDC.uz", "password": "x"}), ("power", {"login": "ACDC.uz", "password": "x"}),
-                        ("water", {"account": "ACDC.uz"})):
+# 1) пасхалка в газе, свете и воде и неверный номер газа (до обращения к кабинетам)
+for label, steps, body in (
+    ("пасхалка (gas_login)", ("gas", "gas_login"), {"username": "ACDC.uz", "password": "x"}),
+    ("неверный номер (gas_phone)", ("gas", "gas_phone"), {"phone": "+998 90 123", "password": "x"}),
+    ("пасхалка (power)", ("power",), {"login": "ACDC.uz", "password": "x"}),
+    ("пасхалка (water)", ("water",), {"account": "ACDC.uz"}),
+):
     flow = call("POST", "/api/config/config_entries/flow", {"handler": "kommunalka", "show_advanced_options": False})
     fid = flow["flow_id"]
-    step = call("POST", f"/api/config/config_entries/flow/{fid}", {"next_step_id": menu_step})
+    for menu_step in steps:
+        step = call("POST", f"/api/config/config_entries/flow/{fid}", {"next_step_id": menu_step})
+    show(f"  {steps[-1]} до ввода", step)
     step = call("POST", f"/api/config/config_entries/flow/{fid}", body)
-    show(f"пасхалка ({menu_step})", step)
+    show(label, step)
     call("DELETE", f"/api/config/config_entries/flow/{fid}")
 
 # 2) перенастройка и опции каждой записи
@@ -49,7 +55,7 @@ for eid in entries:
     flow = call("POST", "/api/config/config_entries/flow",
                 {"handler": "kommunalka", "show_advanced_options": False, "entry_id": eid})
     show("перенастроить", flow)
-    if flow.get("flow_id") and flow.get("type") == "form":
+    if flow.get("flow_id") and flow.get("type") in ("form", "menu"):
         call("DELETE", f"/api/config/config_entries/flow/{flow['flow_id']}")
     opt = call("POST", "/api/config/config_entries/options/flow", {"handler": eid, "show_advanced_options": False})
     show("  опции", opt)

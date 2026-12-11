@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Версия" src="https://img.shields.io/badge/version-1.6.0-2ea44f?style=flat-square">
+  <img alt="Версия" src="https://img.shields.io/badge/version-1.7.0-2ea44f?style=flat-square">
   <img alt="Home Assistant" src="https://img.shields.io/badge/Home%20Assistant-2026.12%2B-41BDF5?style=flat-square&logo=homeassistant&logoColor=white">
   <img alt="HACS" src="https://img.shields.io/badge/HACS-custom-orange?style=flat-square">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white">
@@ -31,7 +31,7 @@
 >
 > | Кабинет | Сайт | Что сделать на сайте до Home Assistant |
 > |---|---|---|
-> | 🔥 Газ | [cabinetaskug.hududgaz.uz](https://cabinetaskug.hududgaz.uz) | «Зарегистрироваться» (нужен номер телефона, придёт SMS) → войти на вкладке **«Через логин»** логином и паролем. Вход по телефону или через OneID интеграция не умеет |
+> | 🔥 Газ | [cabinetaskug.hududgaz.uz](https://cabinetaskug.hududgaz.uz) | «Зарегистрироваться» (нужен номер телефона, придёт SMS) → войти на вкладке **«Через логин»** или **«По телефону»** с паролем. В Home Assistant выберите ту же вкладку. Через OneID интеграция не входит |
 > | ⚡ Свет | [cabinet.het.uz](https://cabinet.het.uz) | «Получить пароль по СМС» (придёт с номера 2100) → войти персональным номером (11–13 цифр) и этим паролем. Потом **не входите через ONE.ID** — пароль сменится |
 > | 💧 Вода | [cabinet.uzsuv.uz](https://cabinet.uzsuv.uz) | войти лицевым счётом и кодом из SMS. Нет SMS — к счёту не привязан телефон: привяжите номер на сайте cabinet.uzsuv.uz |
 >
@@ -255,7 +255,8 @@ pip install jinja2 && python -I -X utf8 tools/render_check.py   # → «0 оши
 
 | Версия | Что нового |
 |---|---|
-| **1.6.0** | Газ входит сама: распознаватель капчи, пароль в HA, капча пушем, кнопка «Войти заново» |
+| **1.7.0** | Газ: вход по логину или по телефону — как вкладки на сайте; газ и перевходит сама тем же способом |
+| 1.6.0 | Газ входит сама: распознаватель капчи, пароль в HA, капча пушем, кнопка «Войти заново» |
 | 1.5.0 | ИИ: разбор, план месяца, ИИ-прогноз (по желанию) |
 | 1.4.0 | Солнечные панели: сколько кВт·ч передано в сеть — по дням, месяцам, за год; ряд для «Энергии» |
 | 1.3.0 | Прогноз по наружной температуре за 2 года; деньги по ступеням каждого месяца; правило «дом изменился» |

@@ -33,17 +33,16 @@ from . import forecast, history, osv, parsing
 from . import autologin, session
 from .api import CabinetApi, CabinetApiError, CabinetAuthError
 from .autologin_io import CabinetLoginIO
+from .login_id import login_fields
 from .const import (
     CLIENT_WEB,
     CONF_AUTOLOGIN,
     CONF_CLIENT,
     CONF_CUSTOMERS_ID,
     CONF_PASSWORD,
-    CONF_PHONE,
     CONF_TOKEN,
     CONF_TOKEN_AT,
     CONF_USER_ID,
-    CONF_USERNAME,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     EP_PAYMENTS,
@@ -424,7 +423,7 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data = self.entry.data
         io = CabinetLoginIO(
             self._api,
-            username=data.get(CONF_PHONE) or data.get(CONF_USERNAME, ""),  # мастер входа шлёт логин из phone
+            **login_fields(data),  # по логину или по телефону — как выбрали в мастере (1.7.0)
             password=data[CONF_PASSWORD],
             solve=self._async_solve,
             ask_owner=self._async_ask_owner,

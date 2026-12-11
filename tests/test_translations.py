@@ -37,8 +37,15 @@ for name in ("strings.json", "translations/ru.json", "translations/en.json"):
     missing = sorted(k for k in sensors if "name" not in ent.get("sensor", {}).get(k, {}))
     missing += sorted(k for k in selects if "name" not in ent.get("select", {}).get(k, {}))
     check(f"{name}: у всех сущностей есть подпись", missing, [])
-    check(f"{name}: шаги входа", sorted(data["config"]["step"]), ["captcha", "gas", "power", "reauth_confirm", "reconfigure", "user",
-                                                      "water", "water_code", "water_pin", "water_reauth"])
+    check(f"{name}: шаги входа", sorted(data["config"]["step"]), ["captcha", "gas", "gas_login", "gas_phone", "power",
+                                                      "reconfigure", "user", "water", "water_code", "water_pin",
+                                                      "water_reauth"])
+    check(f"{name}: газ — по логину или по телефону", sorted(data["config"]["step"]["gas"]["menu_options"]),
+          ["gas_login", "gas_phone"])
+    check(f"{name}: поля входа газа", (sorted(data["config"]["step"]["gas_login"]["data"]),
+                                       sorted(data["config"]["step"]["gas_phone"]["data"])),
+          (["password", "username"], ["password", "phone"]))
+    check(f"{name}: неверный номер", "invalid_phone" in data["config"]["error"], True)
     check(f"{name}: меню", sorted(data["config"]["step"]["user"]["menu_options"]), ["gas", "power", "water"])
     check(f"{name}: поле и кнопка воды", ("name" in ent.get("number", {}).get("water_reading_input", {}),
           "name" in ent.get("button", {}).get("water_send_reading", {})), (True, True))

@@ -61,6 +61,10 @@ CONF_ACCOUNT_NUMBER = "account_number"
 CONF_CLIENT = "client"  # профиль входа: CLIENT_WEB / CLIENT_MOBILE
 CONF_USER_ID = "user_id"  # id пользователя из ответа входа — заголовок user_id мобильного профиля
 CONF_TOKEN_AT = "token_at"  # когда получен текущий токен (вход или продление), ISO UTC — для журнала
+# Способ входа, как вкладки на сайте (1.7.0). Нет в записи (до 1.7.0) — по логину.
+CONF_LOGIN_MODE = "login_mode"
+LOGIN_MODE_LOGIN = "login"  # логин в username, phone пустой; запись хранит логин и в phone (как мастер до 1.7.0)
+LOGIN_MODE_PHONE = "phone"  # 9 цифр после +998 в phone, username пустой
 
 # Наблюдение за сроком жизни токена: опрос раз в час (05.12.2026).
 # Когда узнаем реальный TTL — выставить по нему (владелец хочет ~раз в день).
