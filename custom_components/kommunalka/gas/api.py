@@ -221,7 +221,11 @@ class CabinetApi:
                 url, headers=self._headers(auth=False), timeout=aiohttp.ClientTimeout(total=30)
             ) as resp:
                 if resp.status != 200:
-                    raise CabinetCaptchaError(f"captcha HTTP {resp.status}")
+                    try:
+                        said = _error_message(await resp.json(content_type=None))
+                    except Exception:  # noqa: BLE001 — тело только для журнала
+                        said = None
+                    raise CabinetCaptchaError(f"captcha HTTP {resp.status}" + (f": {said[:160]}" if said else ""))
                 data = await resp.json(content_type=None)
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise CabinetCaptchaError(f"captcha: {_describe(err)}") from err

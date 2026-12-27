@@ -265,8 +265,8 @@ class KommunalkaHub:
                 # «Нужен вход» (сама не смогла) — всё равно: запись осталась на данных ожидания
                 frozen.add(utility)
                 conds = alerts.login_rule(snap, settings, today)
-                self.active[utility] = self._active_records(utility, skip={c.key for c in conds}) + [
-                    c.as_dict() for c in conds]
+                self.active[utility] = [r for r in self._active_records(utility, skip={c.key for c in conds})
+                                        if r["kind"] != "login"] + [c.as_dict() for c in conds]
                 conditions += conds
                 continue
             await self._apply_forecast_model(utility, coord, snap, temps, fc, norm, today)
@@ -349,8 +349,9 @@ class KommunalkaHub:
                 )
         # причины, которые исчезли
         for key, rec in list(records.items()):
+            # «нужен вход» проверяется и у замороженной услуги: газ снова входит сама — старый призыв снять
             if (rec.get("active") and key not in seen and rec.get("utility") in self.coordinators
-                    and rec.get("utility") not in frozen):
+                    and (rec.get("utility") not in frozen or rec.get("kind") == "login")):
                 rec.update(active=False, cleared=now.isoformat())
                 persistent_notification.async_dismiss(self.hass, _nid(key))
                 if rec.get("kind") == "login":

@@ -61,6 +61,7 @@ FULL_REFRESH_DAYS = 30
 # пауза между запросами при обходе истории — бережём кабинет
 REQUEST_PAUSE = 0.3
 CACHE_VERSION = 1
+NOTE_SERVER = f"{DOMAIN}_gas_server"  # уведомление HA «кабинет не работает»; снимает удачный опрос
 
 
 class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -176,6 +177,8 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         if self._flags.dead:
             raise ConfigEntryAuthFailed("газ сама не вошла — нужен вход владельца")
+        if self._flags.hold_data and self.data is not None:
+            return self.data  # сервер может лежать часами: датчики держат последние значения
         try:
             customers = await self._api.get_customers()
             if not customers:
@@ -224,11 +227,9 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     err, session.token_report(self._token_since, self._api.last_ok_at, dt_util.utcnow()),
                 )
                 self.start_autologin(manual=False)
-                if self.data is None:
-                    # первый опрос после запуска HA (часто — после отключения света): сущности поднимаются
-                    # с данными из кэша, настоящие — сразу после входа
-                    return self._waiting_data()
-                raise UpdateFailed("сессия кабинета умерла — газ входит сама") from err
+                # первый опрос после запуска HA (часто — после отключения света): сущности поднимаются
+                # с данными из кэша, настоящие — сразу после входа; иначе держим прежние
+                return self._waiting_data() if self.data is None else self.data
             # наблюдение: фиксируем смерть токена — простой и возраст
             _LOGGER.warning(
                 "Кабинет: токен отклонён сервером (401), нужен повторный вход: %s; %s; %s",
@@ -243,6 +244,7 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self.login_since = None
         self._auth_fail_since = None
+        persistent_notification.async_dismiss(self.hass, NOTE_SERVER)  # кабинет снова отвечает
         self._keep_renewed_token()
         # наблюдение (10.12.2026): живёт ли токен мобильного входа без продлений — видно без DEBUG
         _LOGGER.info(
@@ -413,7 +415,7 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = dt_util.utcnow()
         info = dict(self.entry.data.get(CONF_AUTOLOGIN) or {})
         deaths = autologin.recent_deaths(list(info.get("deaths") or []), now)
-        if not manual:
+        if not manual and autologin.is_new_death(deaths, self._token_since):
             deaths.append(now.isoformat())
         info["deaths"] = deaths
         self._update_entry(**{CONF_AUTOLOGIN: info})
@@ -429,6 +431,7 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ask_owner=self._async_ask_owner,
             # запуск HA (часто — после отключения света): службы notify.mobile_app_* и хаб появляются позже
             before_push=self._async_wait_started,
+            server_down=self._server_down_note,
         )
         try:
             outcome = await autologin.run_autologin(io, machine)
@@ -440,6 +443,20 @@ class HududgazCabinetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.async_request_refresh()
         else:
             await self._async_autologin_failed(info, outcome, manual)
+
+    @callback
+    def _server_down_note(self, since: datetime) -> None:
+        """Сервер газа не работает больше часа: сказать в HA (без пуша) — делать владельцу ничего не нужно."""
+        at = dt_util.as_local(since).strftime("%d.%m %H:%M")
+        _LOGGER.warning("Газ: сервер кабинета не работает с %s — жду, войду сама, когда заработает", at)
+        persistent_notification.async_create(
+            self.hass,
+            f"Сервер газовой службы не работает с {at}: войти сейчас не может никто, даже на сайте. "
+            "Делать ничего не нужно — интеграция проверяет его раз в 15 минут и войдёт сама. "
+            "До этого баланс и другие данные газа могут быть старыми или «неизвестно».",
+            title="Газ: кабинет не работает",
+            notification_id=NOTE_SERVER,
+        )
 
     @callback
     def _autologin_done(self, info: dict[str, Any], outcome: autologin.Outcome, manual: bool) -> None:

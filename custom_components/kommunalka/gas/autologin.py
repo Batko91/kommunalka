@@ -31,7 +31,6 @@ R_DEATHS = "too_many_deaths"
 R_NO_SOLVER = "no_solver"
 R_ATTEMPTS = "attempts"
 R_CAPTCHAS = "captchas"
-R_SERVER = "server"
 R_WRONG_PASSWORD = "wrong_password"
 R_NO_ANSWER = "no_answer"
 R_PUSH_FAILED = "push_failed"
@@ -44,7 +43,8 @@ class Limits:
     captcha_pause: float = 3.0  # между капчами, с — бережём сервер
     wrong_captcha_pause: float = 30.0
     server_pause: float = 300.0  # сбой сервера: ждать 5 мин
-    server_window: timedelta = timedelta(hours=1)  # … и так до часа, потом пуш
+    server_window: timedelta = timedelta(hours=1)  # … и так первый час
+    server_long_pause: float = 900.0  # дольше часа — раз в 15 мин, пока сервер не оживёт
     deaths_per_day: int = 3  # больше смертей за 24 ч — сама не входит, сразу пуш
     push_wait: float = 1800.0  # ответа из пуша ждём 30 мин
     push_retries: int = 1  # капча из пуша не подошла (устарела) — ещё одна
@@ -66,9 +66,11 @@ class AutoLogin:
         self.captchas = 0  # капч, скачанных для распознавателя
         self.pushes = 0
         self.via = ""
+        self.server_since: datetime | None = None  # с какого времени сервер подряд не работает
+        self.long_outage = False  # … и это уже дольше server_window
         self._push_phase = False
         self._push_reason = ""
-        self._server_since: datetime | None = None
+        self._counted_from = 0  # лимит капч считать отсюда (после сбоя сервера на входе — заново)
         if deaths_24h > limits.deaths_per_day:
             self._next = self._push(R_DEATHS)
         elif not solver_ready:
@@ -86,21 +88,22 @@ class AutoLogin:
         return Action(PUSH, reason=reason)
 
     def _another_captcha(self, delay: float) -> Action:
-        if self.captchas >= self.limits.captchas:
+        if self.captchas - self._counted_from >= self.limits.captchas:
             return self._push(R_CAPTCHAS)
         return Action(FETCH, delay=delay)
 
-    def _server_failure(self, now: datetime) -> Action:
-        self._server_since = self._server_since or now
-        if now - self._server_since >= self.limits.server_window:
-            return self._push(R_SERVER)
-        return self._another_captcha(self.limits.server_pause)
+    def _server_wait(self, now: datetime) -> float:
+        """Сбой сервера: сколько ждать до следующей пробы. Срока нет: 27.12.2026 база кабинета лежала больше
+        4 часов, и войти не мог никто — звать владельца бесполезно, он получил бы ту же ошибку."""
+        self.server_since = self.server_since or now
+        self.long_outage = now - self.server_since >= self.limits.server_window
+        return self.limits.server_long_pause if self.long_outage else self.limits.server_pause
 
     # ---- события ----
 
     def captcha_failed(self, now: datetime) -> None:
         """Капчу не скачать (сбой сервера): ни попытка, ни капча не тратятся."""
-        self._next = self._server_failure(now)
+        self._next = Action(FETCH, delay=self._server_wait(now))
 
     def solved(self, confident: bool) -> None:
         self.captchas += 1
@@ -113,14 +116,15 @@ class AutoLogin:
             self.via = "solver"
             self._next = Action(DONE)
         elif result == WRONG_CAPTCHA:
-            self._server_since = None  # сервер ответил по делу: новый сбой ждёт свой час
+            self.server_since, self.long_outage = None, False  # сервер ответил по делу: новый сбой — с начала
             self.attempts += 1
             if self.attempts >= self.limits.attempts:
                 self._next = self._push(R_ATTEMPTS)
             else:
                 self._next = self._another_captcha(self.limits.wrong_captcha_pause)
         elif result == SERVER_ERROR:
-            self._next = self._server_failure(now)
+            self._counted_from = self.captchas  # капчи, ушедшие на сбой сервера, лимит не тратят
+            self._next = Action(FETCH, delay=self._server_wait(now))
         else:
             self._next = Action(REAUTH, reason=R_WRONG_PASSWORD)
 
@@ -129,12 +133,8 @@ class AutoLogin:
         self._next = Action(LOGIN) if answer else Action(REAUTH, reason=R_NO_ANSWER)
 
     def push_captcha_failed(self, now: datetime) -> None:
-        """Капчу для пуша не скачать: сбой сервера — ждать, как при входе; дольше часа — владельца в настройки HA."""
-        self._server_since = self._server_since or now
-        if now - self._server_since >= self.limits.server_window:
-            self._next = Action(REAUTH, reason=R_SERVER)
-        else:  # тот же пуш (не новый): pushes не растёт
-            self._next = Action(PUSH, delay=self.limits.server_pause, reason=self._push_reason)
+        """Капчу для пуша не скачать: сбой сервера — ждать, как при входе. Тот же пуш (не новый): pushes не растёт."""
+        self._next = Action(PUSH, delay=self._server_wait(now), reason=self._push_reason)
 
     def _after_push_login(self, result: str) -> None:
         if result == OK:
@@ -163,6 +163,8 @@ class LoginIO(Protocol):
 
     async def ask_owner(self, png: bytes, reason: str) -> str | None: ...
 
+    async def server_down(self, since: datetime) -> None: ...
+
 
 @dataclass(frozen=True)
 class Outcome:
@@ -177,8 +179,12 @@ class Outcome:
 async def run_autologin(io: LoginIO, machine: AutoLogin) -> Outcome:
     """Исполнить решения автомата до входа (DONE) или до «нужен вход владельца» (REAUTH)."""
     token, answer = "", ""
+    told = False  # о долгом сбое сервера сказали
     while True:
         act = machine.next()
+        if machine.long_outage and not told:
+            await io.server_down(machine.server_since)
+        told = machine.long_outage
         if act.delay:
             await io.sleep(act.delay)
         if act.kind == FETCH:
@@ -220,9 +226,15 @@ class SessionFlags:
     gave_up: bool = False  # сама больше не пробует (до удачного входа или перезагрузки записи)
     password_rejected: bool = False  # кабинет не принял сохранённый пароль: и кнопка его не пробует
     manual: bool = False  # идущий вход начат кнопкой
+    logging_in: bool = False  # вход идёт (до succeeded/failed)
 
     def can_auto(self) -> bool:
         return not self.gave_up
+
+    @property
+    def hold_data(self) -> bool:
+        """Входит сама при мёртвой сессии: опрос держит прежние данные, мёртвым токеном в кабинет не ходит."""
+        return self.logging_in and not self.manual
 
     def pulse_allowed(self, login_running: bool) -> bool:
         """Пульс: не мёртвым токеном и не во время самостоятельного входа (вход кнопкой пульсу не мешает)."""
@@ -235,13 +247,14 @@ class SessionFlags:
         return None
 
     def started(self, *, manual: bool) -> None:
-        self.manual = manual
+        self.manual, self.logging_in = manual, True
 
     def succeeded(self) -> None:
-        self.dead = self.gave_up = self.password_rejected = False
+        self.dead = self.gave_up = self.password_rejected = self.logging_in = False
 
     def failed(self, reason: str) -> bool:
         """Вход не удался. True — звать владельца в настройки (reauth)."""
+        self.logging_in = False
         if reason == R_WRONG_PASSWORD:
             self.password_rejected = self.gave_up = True
             if self.manual:
@@ -263,3 +276,11 @@ def recent_deaths(stamps: list[str], now: datetime, window: timedelta = timedelt
         if when.tzinfo is not None and timedelta(0) <= now - when < window:
             out.append(stamp)
     return out
+
+
+def is_new_death(deaths: list[str], alive_at: datetime) -> bool:
+    """Новая ли это смерть: после последней записанной был вход или продление (alive_at — время токена).
+
+    Нет — та же мёртвая сессия, а HA просто перезапустился (27.12.2026: 18:51 и 20:43 — одна смерть, не две).
+    """
+    return not deaths or alive_at > max(datetime.fromisoformat(d) for d in deaths)

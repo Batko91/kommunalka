@@ -24,6 +24,7 @@ class FakeIO:
         self.sleeps: list[float] = []
         self.calls: list[str] = []
         self.ready: list[int] = []  # перед капчей для пуша — сколько было скачиваний до этого
+        self.down: list[datetime] = []  # «сервер не работает больше часа» — с какого времени
         self.n = 0
 
     def now(self):
@@ -55,6 +56,9 @@ class FakeIO:
     async def ask_owner(self, png, reason):
         self.calls.append(f"push:{reason}")
         return self.answers.pop(0) if self.answers else None
+
+    async def server_down(self, since):
+        self.down.append(since)
 
 
 async def run(io, deaths=1, solver=True):
@@ -90,11 +94,28 @@ async def main() -> None:
     out = await run(io)
     check("неверный пароль (и всё непонятное) → стоп без пуша", (out.ok, out.reason, out.pushes), (False, al.R_WRONG_PASSWORD, 0))
 
-    io = FakeIO(logins=[al.SERVER_ERROR] * 13)
+    # 27.12.2026: база кабинета лежала с 18:51 больше 4 часов (капча HTTP 555) — через час интеграция сдалась и
+    # просила вход, хотя войти не мог никто. Сбой сервера — не повод звать владельца, сколько бы он ни длился.
+    io = FakeIO(logins=[al.SERVER_ERROR] * 40 + [al.OK])
     out = await run(io)
     check("сбой сервера: ждём по 5 мин, попытки не тратятся", (io.sleeps[:3], out.attempts), ([300.0] * 3, 0))
-    check("сбой больше часа → пуш с причиной «сервер»", (io.calls[-1], out.reason), ("push:server", al.R_NO_ANSWER))
-    check("за час — 13 входов (0, 5, …, 60 мин)", sum(c.startswith("login") for c in io.calls), 13)
+    check("сбой входа на 40 попыток (> 15 капч) → ждём и входим сами, без пуша",
+          (out.ok, out.via, out.pushes), (True, "solver", 0))
+
+    io = FakeIO(fetch_fail=200, logins=[al.OK])
+    out = await run(io)
+    check("капчи нет двое суток → сами вошли, как только сервер ожил", (out.ok, out.via, out.pushes), (True, "solver", 0))
+    check("первый час — раз в 5 мин, дальше — раз в 15", (io.sleeps[:12], set(io.sleeps[12:])), ([300.0] * 12, {900.0}))
+    check("о долгом сбое сказать один раз и с временем начала", io.down, [T0])
+
+    io = FakeIO(fetch_fail=3, logins=[al.OK])
+    await run(io)
+    check("короткий сбой — молча", io.down, [])
+
+    io = FakeIO(confident=[True] + [False] * 15, logins=[al.SERVER_ERROR])
+    out = await run(io)
+    check("сервер ожил, но 15 неуверенных капч подряд → пуш, как раньше", (io.calls[-1], out.reason),
+          ("push:captchas", al.R_NO_ANSWER))
 
     io = FakeIO(fetch_fail=2, logins=[al.OK])
     out = await run(io)
@@ -143,10 +164,15 @@ async def main() -> None:
     check("капча для пуша не скачалась → 5 мин и снова, пуш один",
           (out.ok, out.via, out.pushes, io.sleeps), (True, "push", 1, [300.0, 300.0]))
 
-    io = FakeIO(logins=[al.SERVER_ERROR] * 10 + [al.WRONG_CAPTCHA] + [al.SERVER_ERROR] * 3 + [al.OK])
+    io = FakeIO(fetch_fail=30, answers=["QWE456"], logins=[al.OK])
+    out = await run(io, solver=False)
+    check("капчи для пуша нет больше часа → ждём сервер, в настройки не зовём",
+          (out.ok, out.via, out.pushes, io.sleeps[-1]), (True, "push", 1, 900.0))
+
+    io = FakeIO(logins=[al.SERVER_ERROR] * 14 + [al.WRONG_CAPTCHA] + [al.SERVER_ERROR] * 3 + [al.OK])
     out = await run(io)
-    check("сервер ожил (ответил по делу) → новый сбой ждёт свой час, а не сразу пуш",
-          (out.ok, out.via, out.pushes), (True, "solver", 0))
+    check("сервер ожил (ответил по делу) → новый сбой снова с пауз по 5 мин",
+          (out.ok, out.via, out.pushes, io.sleeps[-3:]), (True, "solver", 0, [300.0] * 3))
 
     # флаги координатора вокруг входа (ревью 10.12: C1, I1, I6)
     f = al.SessionFlags()
@@ -169,6 +195,25 @@ async def main() -> None:
     check("…живая сессия работает дальше, сама больше не пробует", (f.pulse_allowed(False), f.can_auto()), (True, False))
     check("…и кнопка не пробует этот пароль снова", f.press_refusal() is not None, True)
 
+    # пока газ входит сама, опрос держит прежние данные (сервер может лежать часами — датчики не пропадают)
+    f = al.SessionFlags()
+    check("сначала опрос идёт в кабинет", f.hold_data, False)
+    f.started(manual=False)
+    check("входит сама → держим данные, мёртвым токеном не ходим", f.hold_data, True)
+    f.succeeded()
+    check("вошла → первый же опрос идёт в кабинет", f.hold_data, False)
+    f.started(manual=True)
+    check("вход кнопкой: сессия, может, жива — опрос как обычно", f.hold_data, False)
+    f.started(manual=False)
+    f.failed(al.R_NO_ANSWER)
+    check("не вошла → держать нечего, нужен владелец", (f.hold_data, f.dead), (False, True))
+
+    # 27.12.2026: сессия умерла один раз, HA перезапускался (свет) — 18:51 и 20:43 записались как две смерти
+    one = [(T0 - timedelta(hours=2)).isoformat()]
+    check("после смерти входа не было → та же смерть, не новая", al.is_new_death(one, T0 - timedelta(hours=30)), False)
+    check("после смерти вошли (или продлили) → новая", al.is_new_death(one, T0 - timedelta(hours=1)), True)
+    check("смертей ещё не было → новая", al.is_new_death([], T0), True)
+
     stamps = [(T0 - timedelta(hours=h)).isoformat() for h in (1, 5, 23, 25)] + ["мусор", "2026-12-10T10:00:00"]
     check("смерти за 24 ч: старше суток, мусор и время без пояса — прочь", al.recent_deaths(stamps, T0), stamps[:3])
     check("лимиты владельца", (al.Limits().attempts, al.Limits().captchas, al.Limits().deaths_per_day), (5, 15, 3))
@@ -177,7 +222,7 @@ async def main() -> None:
 import base64  # noqa: E402
 import json  # noqa: E402
 
-from kommunalka.gas.api import CabinetApi  # noqa: E402
+from kommunalka.gas.api import CabinetApi, CabinetApiError  # noqa: E402
 from kommunalka.gas.autologin_io import CabinetLoginIO  # noqa: E402
 
 PNG_B64 = base64.b64encode(b"\x89PNG\r\n\x1a\n real").decode()
@@ -203,13 +248,13 @@ class Resp:
 class Cabinet:
     """Поддельный кабинет: капчи по очереди, ответы на вход по сценарию; запоминает формы входа."""
 
-    def __init__(self, logins, captcha_status=200):
-        self.logins, self.forms, self.captcha_status, self.n = list(logins), [], captcha_status, 0
+    def __init__(self, logins, captcha_fail=0):
+        self.logins, self.forms, self.captcha_fail, self.n = list(logins), [], captcha_fail, 0
 
     def get(self, url, params=None, headers=None, timeout=None):
         self.n += 1
-        if self.captcha_status != 200:
-            return Resp(self.captcha_status, "")
+        if self.n <= self.captcha_fail:  # настоящий ответ 27.12.2026
+            return Resp(555, wrong("Ma'lumotlar bazasiga ulanib bo'lmadi", -7))
         return Resp(200, json.dumps({"image": "data:image/png;base64," + PNG_B64, "token": f"cap{self.n}"}))
 
     def post(self, url, data=None, headers=None, timeout=None):
@@ -223,8 +268,8 @@ def wrong(msg, code=None):
     return json.dumps({"ERROR": e}, ensure_ascii=False)
 
 
-async def cabinet_run(logins, *, confident=True, answers=(), captcha_status=200, deaths=1):
-    server = Cabinet(logins, captcha_status)
+async def cabinet_run(logins, *, confident=True, answers=(), captcha_fail=0, deaths=1, down=None):
+    server = Cabinet(logins, captcha_fail)
     api = CabinetApi(server, client="mobile")
     clock = {"t": T0}
     answers = list(answers)
@@ -241,7 +286,7 @@ async def cabinet_run(logins, *, confident=True, answers=(), captcha_status=200,
         clock["t"] += timedelta(seconds=s)
 
     io = CabinetLoginIO(api, username="login", password="pw", solve=solve, ask_owner=ask_owner,
-                        sleep=sleep, now=lambda: clock["t"])
+                        sleep=sleep, now=lambda: clock["t"], server_down=None if down is None else down.append)
     out = await al.run_autologin(io, al.AutoLogin(deaths_24h=deaths, solver_ready=True))
     return out, server, api, seen
 
@@ -263,8 +308,14 @@ async def cabinet_main() -> None:
     check("кабинет: сбой базы — подождать и войти, попытка не потрачена", (out.ok, out.attempts), (True, 0))
     out, server, api, _ = await cabinet_run([(400, wrong("Неверный логин или пароль"))])
     check("кабинет: вход не удался — клиент остаётся прежним (мобильный)", api.client, "mobile")
-    out, server, api, _ = await cabinet_run([], captcha_status=503, answers=[])
-    check("кабинет: капча недоступна час → пуш (капчи тоже нет) → нужен вход", (out.ok, out.reason), (False, al.R_SERVER))
+    out, server, api, _ = await cabinet_run([(200, json.dumps({"token": "J" * 40}))], captcha_fail=60, down=(down := []))
+    check("кабинет: капчи нет полдня (HTTP 555, как 27.12) → дождались и вошли сами", (out.ok, out.via, out.pushes),
+          (True, "solver", 0))
+    check("кабинет: о долгом сбое сообщили один раз", down, [T0])
+    try:
+        await CabinetApi(Cabinet([], captcha_fail=1)).get_captcha()
+    except CabinetApiError as err:
+        check("в журнал — что ответил сервер", str(err), "captcha HTTP 555: Ma'lumotlar bazasiga ulanib bo'lmadi")
 
 
 asyncio.run(main())

@@ -31,6 +31,7 @@ class CabinetLoginIO:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         before_push: Callable[[], Awaitable[None]] | None = None,
         now: Callable[[], datetime] | None = None,
+        server_down: Callable[[datetime], None] | None = None,
     ) -> None:
         self._api = api
         self._username = username  # вход по логину: логин здесь, phone пустой (login_id.login_fields)
@@ -41,6 +42,7 @@ class CabinetLoginIO:
         self._sleep = sleep
         self._before_push = before_push
         self._now = now or (lambda: datetime.now(timezone.utc))
+        self._server_down = server_down  # сервер не работает больше часа — сказать владельцу
 
     def now(self) -> datetime:
         return self._now()
@@ -91,3 +93,7 @@ class CabinetLoginIO:
 
     async def ask_owner(self, png: bytes, reason: str) -> str | None:
         return await self._ask_owner(png, reason)
+
+    async def server_down(self, since: datetime) -> None:
+        if self._server_down is not None:
+            self._server_down(since)

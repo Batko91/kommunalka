@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Версия" src="https://img.shields.io/badge/version-1.7.0-2ea44f?style=flat-square">
+  <img alt="Версия" src="https://img.shields.io/badge/version-1.7.1-2ea44f?style=flat-square">
   <img alt="Home Assistant" src="https://img.shields.io/badge/Home%20Assistant-2026.12%2B-41BDF5?style=flat-square&logo=homeassistant&logoColor=white">
   <img alt="HACS" src="https://img.shields.io/badge/HACS-custom-orange?style=flat-square">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white">
@@ -255,7 +255,8 @@ pip install jinja2 && python -I -X utf8 tools/render_check.py   # → «0 оши
 
 | Версия | Что нового |
 |---|---|
-| **1.7.0** | Газ: вход по логину или по телефону — как вкладки на сайте; газ и перевходит сама тем же способом |
+| **1.7.1** | Газ: при сбое сервера кабинета ждёт сколько нужно и входит сама; перезапуски HA не считаются новыми смертями сессии |
+| 1.7.0 | Газ: вход по логину или по телефону — как вкладки на сайте; газ и перевходит сама тем же способом |
 | 1.6.0 | Газ входит сама: распознаватель капчи, пароль в HA, капча пушем, кнопка «Войти заново» |
 | 1.5.0 | ИИ: разбор, план месяца, ИИ-прогноз (по желанию) |
 | 1.4.0 | Солнечные панели: сколько кВт·ч передано в сеть — по дням, месяцам, за год; ряд для «Энергии» |
